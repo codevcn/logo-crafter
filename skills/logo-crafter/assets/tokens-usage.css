@@ -1,0 +1,34 @@
+/*
+ * Logo Crafter Design Token Integration Template
+ *
+ * Designed to consume the exact CSS custom properties emitted by:
+ *   - `logocrafter palette --format css` (`--logo-color-01` .. `--logo-color-12`)
+ *   - `logocrafter brand-kit` (`tokens/brand-colors.css`, which also emits
+ *     `--logo-background-light` and `--logo-background-dark`)
+ *
+ * Import your generated `brand-colors.css` before this integration stylesheet,
+ * or map the emitted custom properties into your existing project theme tokens.
+ */
+
+:root {
+  /* Primary semantic mappings driven by extracted CLI palette tokens */
+  --brand-primary: var(--logo-color-01, #1848b8);
+  --brand-secondary: var(--logo-color-02, var(--brand-primary));
+  --brand-accent: var(--logo-color-03, var(--brand-secondary));
+
+  /* Light & dark surface defaults emitted by `logocrafter brand-kit` */
+  --brand-surface-light: var(--logo-background-light, #ffffff);
+  --brand-surface-dark: var(--logo-background-dark, #0c0c0b);
+
+  /* Active surface defaulting to light presentation */
+  --brand-surface: var(--brand-surface-light);
+}
+
+[data-theme="dark"] {
+  --brand-surface: var(--brand-surface-dark);
+}
+
+.brand-mark-container {
+  background-color: var(--brand-surface);
+  border-color: var(--brand-primary);
+}

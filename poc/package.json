@@ -1,0 +1,26 @@
+{
+  "name": "@logo-crafter/poc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Phase 0 feasibility PoC for Cloudflare Workers AI FLUX.2 Klein 4B, background removal, and SVG vectorization.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "poc:fixtures": "tsx fixtures/generate-fixtures.ts",
+    "poc:cloudflare": "tsx cloudflare/run-live-poc.ts",
+    "poc:bg": "tsx image-processing/run-bg-poc.ts",
+    "poc:svg": "tsx vectorization/run-svg-poc.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@neplex/vectorizer": "^0.1.0",
+    "imagetracerjs": "^1.2.6",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

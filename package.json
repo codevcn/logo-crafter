@@ -1,0 +1,32 @@
+{
+  "name": "logo-crafter-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI Agent-first, Free-first logo creation CLI and Agent Skill powered by Cloudflare Workers AI.",
+  "packageManager": "pnpm@10.29.3",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build:cli": "pnpm --filter @logo-crafter/cli build",
+    "typecheck:cli": "pnpm --filter @logo-crafter/cli typecheck",
+    "test:cli": "pnpm --filter @logo-crafter/cli test",
+    "test:cli:e2e": "pnpm --filter @logo-crafter/cli test:e2e",
+    "test:cli:live": "pnpm --filter @logo-crafter/cli test:live",
+    "test:skill": "pnpm --filter @logo-crafter/cli exec vitest run tests/skill",
+    "test:release": "pnpm --filter @logo-crafter/cli exec vitest run tests/release --no-file-parallelism",
+    "benchmark:vectorize": "pnpm --filter @logo-crafter/cli benchmark:vectorize",
+    "test": "pnpm test:poc && pnpm test:cli && pnpm test:cli:e2e && pnpm test:skill",
+    "release:licenses": "node scripts/audit-licenses.mjs --json",
+    "release:build": "node scripts/build-release.mjs --json",
+    "release:verify": "node scripts/verify-release.mjs --json",
+    "poc:typecheck": "pnpm --filter @logo-crafter/poc typecheck",
+    "poc:fixtures": "pnpm --filter @logo-crafter/poc poc:fixtures",
+    "poc:cloudflare": "pnpm --filter @logo-crafter/poc poc:cloudflare",
+    "poc:bg": "pnpm --filter @logo-crafter/poc poc:bg",
+    "poc:svg": "pnpm --filter @logo-crafter/poc poc:svg",
+    "test:poc": "pnpm --filter @logo-crafter/poc test",
+    "check:secrets": "node scripts/check-secrets.mjs"
+  }
+}

@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*credentials*
+*secret*
+!packages/cli/src/config/credentials.ts
+!packages/cli/tests/unit/config-credentials-storage.test.ts
+!poc/cloudflare/credentials.ts
+!scripts/check-secrets.mjs
+!scripts/check-secrets.d.mts
+
+# Build & Runtime Outputs
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Local PoC & Runtime Artifacts
+poc/.out/
+poc/cloudflare/.out/
+poc/image-processing/.out/
+poc/vectorization/.out/
+.logo-crafter/
+.out/
+packages/*/.live-out/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
