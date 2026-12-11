@@ -158,7 +158,7 @@ describe("Stage 5 & 6 Subprocess E2E Tests: Compiled CLI Binary, Canonical State
     expect(verJsonRes.code).toBe(0);
     expect(verJsonRes.stderr).toBe("");
     expect(JSON.parse(verJsonRes.stdout).success).toBe(true);
-    expect(JSON.parse(verJsonRes.stdout).data.version).toBe("0.2.1");
+    expect(JSON.parse(verJsonRes.stdout).data.version).toBe("0.2.2");
 
     const subHelpJson = await runCompiledSubprocess(["generate", "--help", "--json"], noCredEnv);
     expect(subHelpJson.code).toBe(0);
@@ -802,6 +802,9 @@ console.log(JSON.stringify({ shapeCount: res.shapeCount }));
         ["--import", offlineGuardUrl, "--import", failBrandDepsUrl, distEntry, ...cliArgs],
         {
           LC_TEST_FAIL_DEP: blockedDep,
+          LOGO_CRAFTER_CREDENTIALS_FILE: path.join(workDir, "missing-creds.txt"),
+          LOGO_CRAFTER_CLOUDFLARE_API_TOKEN: "",
+          LOGO_CRAFTER_CLOUDFLARE_ACCOUNT_ID: "",
           CLOUDFLARE_API_TOKEN: "",
           CLOUDFLARE_ACCOUNT_ID: "",
         },
@@ -907,6 +910,9 @@ console.log(JSON.stringify({ shapeCount: res.shapeCount }));
       ["brand-kit", "--input", inputLogo, "--output", existingZipDest, "--json"],
       {
         ...process.env,
+        LOGO_CRAFTER_CREDENTIALS_FILE: path.join(workDir, "missing-creds.txt"),
+        LOGO_CRAFTER_CLOUDFLARE_API_TOKEN: "",
+        LOGO_CRAFTER_CLOUDFLARE_ACCOUNT_ID: "",
         CLOUDFLARE_API_TOKEN: "",
         CLOUDFLARE_ACCOUNT_ID: "",
       },

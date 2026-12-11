@@ -90,7 +90,7 @@ if (mode === "stall") {
         success: true,
         command: "capabilities",
         data: {
-          version: "0.2.1",
+          version: "0.2.2",
           nodeRequired: ">=22.12.0",
           provider: "cloudflare",
           implementedCommands: [
@@ -151,8 +151,8 @@ if (mode === "stall") {
   if (cmd === "capabilities" && wantsJson) {
     const versionStr =
       mode === "version-suffix-secret"
-        ? `0.2.1-${process.env.FAKE_SYNTH_SECRET ?? "SYNTHETICSECRET"}`
-        : "0.2.1";
+        ? `0.2.2-${process.env.FAKE_SYNTH_SECRET ?? "SYNTHETICSECRET"}`
+        : "0.2.2";
     const reportedImpl =
       mode === "missing-cmd"
         ? impl.slice(0, 5)

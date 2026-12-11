@@ -1,4 +1,4 @@
-# Logo Crafter Agent Skill (`logo-crafter-skill-0.2.1`)
+# Logo Crafter Agent Skill (`logo-crafter-skill-0.2.2`)
 
 Standalone, zero-dependency Agent Skills package (`MIT`) for guiding AI coding agents through logo creation, vectorization, favicon creation, and deterministic Brand Kit integration using the external `@logo-crafter/cli` (`logocrafter`) binary on **Windows 11 (`x64`)**.
 
@@ -16,15 +16,15 @@ Standalone, zero-dependency Agent Skills package (`MIT`) for guiding AI coding a
 ## Prerequisites
 
 1. **Windows 11 (`x64`)** and **Node.js `>= 22.12.0`**
-2. **`@logo-crafter/cli` (`logocrafter` v0.2.1, `"os": ["win32"]`)** installed separately — either via the Windows Thin Installer `logo-crafter-setup-0.2.1-win-x64.exe` or from `logo-crafter-cli-0.2.1.tgz` (`npm install -g .\logo-crafter-cli-0.2.1.tgz` or `npm install .\logo-crafter-cli-0.2.1.tgz`). Note: `@logo-crafter/cli` is not yet published to the public npm registry (`published: false`).
+2. **`@logo-crafter/cli` (`logocrafter` v0.2.2, `"os": ["win32"]`)** installed separately — either via the Windows Thin Installer `logo-crafter-setup-0.2.2-win-x64.exe` or from `logo-crafter-cli-0.2.2.tgz` (`npm install -g .\logo-crafter-cli-0.2.2.tgz` or `npm install .\logo-crafter-cli-0.2.2.tgz`). Note: `@logo-crafter/cli` is not yet published to the public npm registry (`published: false`).
 
 ## Installation Into Agent Hosts
 
-- **Automated (Windows Thin Installer `logo-crafter-setup-0.2.1-win-x64.exe`):** Installs the `10`-file `logo-crafter/` folder to `%LOCALAPPDATA%\LogoCrafter\skill\logo-crafter\` and enables default global Skill installs into:
+- **Automated (Windows Thin Installer `logo-crafter-setup-0.2.2-win-x64.exe`):** Installs the `10`-file `logo-crafter/` folder to `%LOCALAPPDATA%\LogoCrafter\skill\logo-crafter\` and enables default global Skill installs into:
   - **Codex CLI (global):** `%USERPROFILE%\.agents\skills\logo-crafter\`
   - **Antigravity (global):** `%USERPROFILE%\.gemini\config\skills\logo-crafter\`
   - **Claude Code (global):** `%USERPROFILE%\.claude\skills\logo-crafter\`
-- **Manual (`logo-crafter-skill-0.2.1.zip`):** Unpack `logo-crafter-skill-0.2.1.zip` and copy **only** the `logo-crafter/` directory into your host's user-level or project-level Skill directory (no `npm install` inside `logo-crafter/` is required or expected):
+- **Manual (`logo-crafter-skill-0.2.2.zip`):** Unpack `logo-crafter-skill-0.2.2.zip` and copy **only** the `logo-crafter/` directory into your host's user-level or project-level Skill directory (no `npm install` inside `logo-crafter/` is required or expected):
   - **Codex CLI / Antigravity (project):** `.agents/skills/logo-crafter/` *(Antigravity also supports legacy `.agent/skills/logo-crafter/`)*
   - **Claude Code (project):** `.claude/skills/logo-crafter/`
   - **Gemini CLI (project):** `.gemini/skills/logo-crafter/`

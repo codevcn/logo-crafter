@@ -1,4 +1,4 @@
-# License & Compliance Audit (`v0.2.1` Windows 11 `x64` & `TASK-001`–`TASK-006`)
+# License & Compliance Audit (`v0.2.2` Windows 11 `x64` & `TASK-001`–`TASK-006`)
 
 ## 1. Upstream Repository (`Nutlope/logocreator`)
 
@@ -53,15 +53,15 @@
 
 ---
 
-## 5. `v0.2.1` Windows 11 (`x64`) Verified Production & Thin Installer Audit (`win32-x64`)
+## 5. `v0.2.2` Windows 11 (`x64`) Verified Production & Thin Installer Audit (`win32-x64`)
 
-Technical dependency and notice verification for `v0.2.1` (`"os": ["win32"]`, `Node.js >= 22.12.0`) executed on **Windows 11 (`win32-x64`)** via [`scripts/audit-licenses.mjs`](../scripts/audit-licenses.mjs) (`0` unresolved license conflicts, `0` strong copyleft `GPL-2.0`/`GPL-3.0-only` inclusions; technical audit only, not formal legal certification). *(Because `v0.2.1` targets Windows-only release distribution, Linux license gates `*-linux.json`, `vo.linux`, and `crossOsNormalizedEquivalence` are dropped from final release verification; historical Dual-OS `v0.1.0` `TASK-006` records remain archived in `docs/reports/TASK-006-report.md`.)*
+Technical dependency and notice verification for `v0.2.2` (`"os": ["win32"]`, `Node.js >= 22.12.0`) executed on **Windows 11 (`win32-x64`)** via [`scripts/audit-licenses.mjs`](../scripts/audit-licenses.mjs) (`0` unresolved license conflicts, `0` strong copyleft `GPL-2.0`/`GPL-3.0-only` inclusions; technical audit only, not formal legal certification). *(Because `v0.2.2` targets Windows-only release distribution, Linux license gates `*-linux.json`, `vo.linux`, and `crossOsNormalizedEquivalence` are dropped from final release verification; historical Dual-OS `v0.1.0` `TASK-006` records remain archived in `docs/reports/TASK-006-report.md`.)*
 
 - **First-Party Legal Files Materialized (`Copyright (c) 2026 Logo Crafter Contributors`):**
   - Root `LICENSE` (`MIT`) and root `THIRD-PARTY-NOTICES.md`
   - Package `packages/cli/LICENSE` (`MIT`) and `packages/cli/THIRD-PARTY-NOTICES.md` (included directly in `.tgz` alongside `README.md`)
-  - Skill archive `logo-crafter-skill-0.2.1.zip` root `LICENSE`, `README.md`, and `THIRD-PARTY-NOTICES.md` (keeping `logo-crafter/` core at exact `10` files)
-  - Windows Thin Installer `logo-crafter-setup-0.2.1-win-x64.exe` installs `LICENSE` and `THIRD-PARTY-NOTICES.md` to `{app}\` alongside `{app}\skill\logo-crafter\`
+  - Skill archive `logo-crafter-skill-0.2.2.zip` root `LICENSE`, `README.md`, and `THIRD-PARTY-NOTICES.md` (keeping `logo-crafter/` core at exact `10` files)
+  - Windows Thin Installer `logo-crafter-setup-0.2.2-win-x64.exe` installs `LICENSE` and `THIRD-PARTY-NOTICES.md` to `{app}\` alongside `{app}\skill\logo-crafter\`
 - **Bundled Font Redistribution (`OFL-1.1`, Directly Shipped in CLI `.tgz`):**
   - `assets/fonts/NotoSans-Regular.ttf`, `NotoSans-Bold.ttf`, and full `OFL.txt` (`Copyright 2022 The Noto Project Authors`, zero declared Reserved Font Names) verified bit-for-bit across workspace builds and isolated npm consumer installs.
 - **Resolved Windows 11 `x64` Production Dependency Tree (`32` packages total, `0` `devDependencies`):**
@@ -70,5 +70,5 @@ Technical dependency and notice verification for `v0.2.1` (`"os": ["win32"]`, `N
   - **Windows Native Optional Binaries (`2` packages, `installed-separately-by-npm`, NOT bundled in `.tgz`, `.zip`, or `.exe`):**
     * `@img/sharp-win32-x64@0.35.6` (`Apache-2.0 AND LGPL-3.0-or-later` — bundles prebuilt `libvips` native codecs listed in package `README.md` + `versions.json`)
     * `@neplex/vectorizer-win32-x64-msvc@0.1.0` (`MIT`, inherits parent `@neplex/vectorizer` `LICENSE`)
-    * **Method C Thin Installer (`logo-crafter-setup-0.2.1-win-x64.exe`) Boundary:** The Inno Setup `.exe` embeds **only** `logo-crafter-cli-0.2.1.tgz`, the `10`-file `skills/logo-crafter/` folder, `LICENSE`, and `THIRD-PARTY-NOTICES.md`. During installation, it delegates package resolution to `npm.cmd install -g --prefix "{app}\cli" "{tmp}\logo-crafter-cli-0.2.1.tgz" --omit=dev --no-audit --no-fund`, preserving the `installed-separately-by-npm` boundary without bundling `LGPL-3.0-or-later` `sharp`/`libvips` binaries directly inside the `.exe`. If any future standalone installer bundles native binaries directly instead of resolving via `npm`, corresponding-source/LGPL relinking and notice requirements must be audited independently.
+    * **Method C Thin Installer (`logo-crafter-setup-0.2.2-win-x64.exe`) Boundary:** The Inno Setup `.exe` embeds **only** `logo-crafter-cli-0.2.2.tgz`, the `10`-file `skills/logo-crafter/` folder, `LICENSE`, and `THIRD-PARTY-NOTICES.md`. During installation, it delegates package resolution to `npm.cmd install -g --prefix "{app}\cli" "{tmp}\logo-crafter-cli-0.2.2.tgz" --omit=dev --no-audit --no-fund`, preserving the `installed-separately-by-npm` boundary without bundling `LGPL-3.0-or-later` `sharp`/`libvips` binaries directly inside the `.exe`. If any future standalone installer bundles native binaries directly instead of resolving via `npm`, corresponding-source/LGPL relinking and notice requirements must be audited independently.
 - **Consumer Lockfile Audits (`licenses/`):** Clean `npm install` Windows consumer trees (`production-dependencies-windows.json`, `consumer-dependencies-windows.json`) and sanitized `consumer-package-lock-windows.json` verify identical `32`-package runtime license compliance (`unresolvedCount: 0`) without `devDependencies` (`@types/node`, `typescript`, `vitest`, `tsx`) leaking into runtime dependencies.

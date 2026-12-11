@@ -1,13 +1,13 @@
-; Logo Crafter v0.2.1 Windows Thin Installer (Inno Setup 6)
+; Logo Crafter v0.2.2 Windows Thin Installer (Inno Setup 6)
 ; Installs:
 ;   1. Pristine 10-file Agent Skill -> {app}\skill\logo-crafter\
 ;   2. LICENSE & THIRD-PARTY-NOTICES.md -> {app}\
-;   3. @logo-crafter/cli via `npm.cmd install -g --prefix "{app}\cli" "{tmp}\logo-crafter-cli-<ver>.tgz" --omit=dev --no-audit --no-fund`
+;   3. @logo-crafter/cli via async hidden `npm.cmd install -g --prefix "{app}\cli" "{tmp}\logo-crafter-cli-<ver>.tgz" --omit=dev --no-audit --no-fund`
 ;   4. User PATH entry (prepends {app}\cli to HKCU\Environment\Path, without LOGOCRAFTER_CLI_BIN)
 ;   5. Checked-by-default global AI Agent Skill copies (Codex CLI, Antigravity, Claude Code)
 
 #ifndef AppVersion
-  #define AppVersion "0.2.1"
+  #define AppVersion "0.2.2"
 #endif
 #ifndef RepoRoot
   #define RepoRoot "..\.."
@@ -137,12 +137,78 @@ const
   MIN_NODE_MINOR = 12;
   MIN_NODE_PATCH = 0;
 
+  SEE_MASK_NOCLOSEPROCESS = $00000040;
+  SEE_MASK_FLAG_NO_UI     = $00000400;
+  WAIT_OBJECT_0           = $00000000;
+  WAIT_TIMEOUT            = $00000102;
+  PM_REMOVE               = $0001;
+
+type
+  TShellExecuteInfoW = record
+    cbSize: DWORD;
+    fMask: Cardinal;
+    Wnd: HWND;
+    lpVerb: String;
+    lpFile: String;
+    lpParameters: String;
+    lpDirectory: String;
+    nShow: Integer;
+    hInstApp: THandle;
+    lpIDList: DWORD;
+    lpClass: String;
+    hkeyClass: THandle;
+    dwHotKey: DWORD;
+    hMonitor: THandle;
+    hProcess: THandle;
+  end;
+
+  TWin32Point = record
+    x: Longint;
+    y: Longint;
+  end;
+
+  TWin32Msg = record
+    hwnd: HWND;
+    message: Cardinal;
+    wParam: LongWord;
+    lParam: Longint;
+    time: DWORD;
+    pt: TWin32Point;
+  end;
+
 var
   CachedUserProfileDir: String;
   CliInstalledAndVerified: Boolean;
+  PrepareProgressPage: TOutputMarqueeProgressWizardPage;
+  InPrepareExec: Boolean;
+  PrepareCancelRequested: Boolean;
 
 function SetEnvironmentVariable(lpName, lpValue: String): Integer;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall setuponly';
+
+function ShellExecuteExW(var lpExecInfo: TShellExecuteInfoW): BOOL;
+  external 'ShellExecuteExW@shell32.dll stdcall setuponly';
+
+function WaitForSingleObject(hHandle: THandle; dwMilliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall setuponly';
+
+function GetExitCodeProcess(hProcess: THandle; var lpExitCode: DWORD): BOOL;
+  external 'GetExitCodeProcess@kernel32.dll stdcall setuponly';
+
+function GetProcessIdWin32(hProcess: THandle): DWORD;
+  external 'GetProcessId@kernel32.dll stdcall setuponly';
+
+function CloseHandle(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+
+function PeekMessageW(var lpMsg: TWin32Msg; hWnd: HWND; wMsgFilterMin, wMsgFilterMax, wRemoveMsg: Cardinal): BOOL;
+  external 'PeekMessageW@user32.dll stdcall setuponly';
+
+function TranslateMessage(const lpMsg: TWin32Msg): BOOL;
+  external 'TranslateMessage@user32.dll stdcall setuponly';
+
+function DispatchMessageW(const lpMsg: TWin32Msg): Longint;
+  external 'DispatchMessageW@user32.dll stdcall setuponly';
 
 function GetUserProfileDir(Param: String): String;
 var
@@ -331,9 +397,35 @@ begin
   Result := True;
 end;
 
+procedure InitializeWizard();
+begin
+  PrepareProgressPage := CreateOutputMarqueeProgressPage(
+    'Installing Logo Crafter CLI',
+    'Please wait while Logo Crafter downloads npm dependencies and verifies local CLI readiness.'
+  );
+  PrepareProgressPage.ProgressBar.Style := npbstMarquee;
+  InPrepareExec := False;
+  PrepareCancelRequested := False;
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if InPrepareExec then begin
+    Cancel := False;
+    Confirm := False;
+    if PrepareCancelRequested then Exit;
+    if WizardSilent() or
+       (MsgBox('Logo Crafter is currently installing npm dependencies. Cancel setup now?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = idYes) then begin
+      PrepareCancelRequested := True;
+    end;
+  end;
+end;
+
 function InitializeSetup(): Boolean;
 begin
   CliInstalledAndVerified := False;
+  InPrepareExec := False;
+  PrepareCancelRequested := False;
   Result := CheckNodeAndNpmPreflight();
 end;
 
@@ -507,6 +599,128 @@ begin
   end;
 end;
 
+procedure PumpWindowsMessages();
+var
+  Msg: TWin32Msg;
+begin
+  while PeekMessageW(Msg, 0, 0, 0, PM_REMOVE) do begin
+    TranslateMessage(Msg);
+    DispatchMessageW(Msg);
+  end;
+end;
+
+procedure KillProcessTreeByPid(const Pid: DWORD);
+var
+  TaskkillOut: TExecOutput;
+  DummyCode: Integer;
+begin
+  if Pid = 0 then Exit;
+  ExecAndCaptureOutput(
+    ExpandConstant('{sys}\taskkill.exe'),
+    '/PID ' + IntToStr(Pid) + ' /T /F',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    DummyCode,
+    TaskkillOut
+  );
+end;
+
+function JoinLogFileTail(const LogFilePath: String; MaxTailLines: Integer): String;
+var
+  Lines: TArrayOfString;
+begin
+  Result := '';
+  if not FileExists(LogFilePath) then Exit;
+  if LoadStringsFromFile(LogFilePath, Lines) then
+    Result := JoinOutputLines(Lines, MaxTailLines);
+end;
+
+procedure LogTempOutputFile(const Prefix, LogFilePath: String);
+var
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  if not FileExists(LogFilePath) then Exit;
+  if LoadStringsFromFile(LogFilePath, Lines) then begin
+    for I := 0 to GetArrayLength(Lines) - 1 do
+      Log(Prefix + ' ' + Lines[I]);
+  end;
+end;
+
+function RunCmdAsyncWithMessagePump(
+  const InnerCommandLine, LogFilePath, StatusText, SubText: String;
+  var ExitCode: DWORD;
+  var WasCancelled: Boolean
+): Boolean;
+var
+  ExecInfo: TShellExecuteInfoW;
+  WaitRes, ChildPid: DWORD;
+  ShowUi: Boolean;
+begin
+  Result := False;
+  ExitCode := 1;
+  WasCancelled := False;
+  DeleteFile(LogFilePath);
+
+  ShowUi := (not WizardSilent()) and (PrepareProgressPage <> nil);
+  if ShowUi then begin
+    PrepareProgressPage.SetText(StatusText, SubText);
+    PrepareProgressPage.Animate;
+  end;
+
+  ExecInfo.cbSize := SizeOf(ExecInfo);
+  ExecInfo.fMask := SEE_MASK_NOCLOSEPROCESS or SEE_MASK_FLAG_NO_UI;
+  ExecInfo.Wnd := 0;
+  ExecInfo.lpVerb := 'open';
+  ExecInfo.lpFile := ExpandConstant('{cmd}');
+  ExecInfo.lpParameters := '/d /c "' + InnerCommandLine + ' > "' + LogFilePath + '" 2>&1"';
+  ExecInfo.lpDirectory := '';
+  ExecInfo.nShow := SW_HIDE;
+  ExecInfo.hInstApp := 0;
+  ExecInfo.lpIDList := 0;
+  ExecInfo.lpClass := '';
+  ExecInfo.hkeyClass := 0;
+  ExecInfo.dwHotKey := 0;
+  ExecInfo.hMonitor := 0;
+  ExecInfo.hProcess := 0;
+
+  if not ShellExecuteExW(ExecInfo) then begin
+    Log('ShellExecuteExW failed for: ' + ExecInfo.lpFile + ' ' + ExecInfo.lpParameters);
+    Exit;
+  end;
+
+  if ExecInfo.hProcess = 0 then begin
+    Log('ShellExecuteExW returned zero hProcess.');
+    Exit;
+  end;
+
+  try
+    repeat
+      WaitRes := WaitForSingleObject(ExecInfo.hProcess, 50);
+      if ShowUi then
+        PrepareProgressPage.Animate;
+      PumpWindowsMessages();
+    until (WaitRes <> WAIT_TIMEOUT) or PrepareCancelRequested;
+
+    if PrepareCancelRequested then begin
+      WasCancelled := True;
+      if WaitRes = WAIT_TIMEOUT then begin
+        ChildPid := GetProcessIdWin32(ExecInfo.hProcess);
+        Log('User cancelled during async command; terminating PID tree ' + IntToStr(ChildPid));
+        KillProcessTreeByPid(ChildPid);
+        WaitForSingleObject(ExecInfo.hProcess, 3000);
+      end;
+    end else begin
+      if not GetExitCodeProcess(ExecInfo.hProcess, ExitCode) then
+        ExitCode := 1;
+      Result := (WaitRes = WAIT_OBJECT_0);
+    end;
+  finally
+    CloseHandle(ExecInfo.hProcess);
+  end;
+end;
+
 function FailPrepare(const Msg: String): String;
 begin
   Log('PrepareToInstall failed: ' + Msg);
@@ -517,18 +731,18 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  CmdExe, CliPrefixDir, TgzPath, CmdParams, DetailText, CheckScript, CliCmdPath: String;
-  ResultCode: Integer;
-  NpmOut, CheckOut: TExecOutput;
-  ExecOk: Boolean;
+  CliPrefixDir, TgzPath, DetailText, CheckScript, CliCmdPath, NpmLogPath, CheckLogPath, InnerCmd: String;
+  ExitCode: DWORD;
+  ExecOk, WasCancelled, ShowUi: Boolean;
 begin
   Result := '';
   NeedsRestart := False;
 
-  CmdExe := ExpandConstant('{cmd}');
   CliPrefixDir := ExpandConstant('{app}\cli');
   CliCmdPath := CliPrefixDir + '\logocrafter.cmd';
   TgzPath := ExpandConstant('{tmp}\{#CliTarballName}');
+  NpmLogPath := ExpandConstant('{tmp}\logo-crafter-npm-install.log');
+  CheckLogPath := ExpandConstant('{tmp}\logo-crafter-check-tool.log');
 
   try
     ExtractTemporaryFile('{#CliTarballName}');
@@ -544,55 +758,99 @@ begin
     Exit;
   end;
 
-  CmdParams := '/d /c "npm.cmd install -g --prefix "' + CliPrefixDir + '" "' + TgzPath + '" --omit=dev --no-audit --no-fund"';
-  Log('Running: ' + CmdExe + ' ' + CmdParams);
-
-  ExecOk := ExecAndCaptureOutput(CmdExe, CmdParams, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode, NpmOut);
-  DeleteFile(TgzPath);
-  LogExecOutput('npm-install', NpmOut);
-
-  if (not ExecOk) or NpmOut.Error or (ResultCode <> 0) or (not FileExists(CliCmdPath)) then begin
-    DetailText := JoinOutputLines(NpmOut.StdErr, 8);
-    if DetailText = '' then
-      DetailText := JoinOutputLines(NpmOut.StdOut, 8);
-    DelTree(CliPrefixDir, True, True, True);
-    DetailText :=
-      'Failed to install @logo-crafter/cli using npm.cmd (exit code ' + IntToStr(ResultCode) + ').' + #13#10 +
-      'Verify internet connectivity and npm registry access (for runtime dependencies such as sharp), then run Setup again.' + #13#10 + #13#10 +
-      DetailText;
-    Result := FailPrepare(TrimRight(DetailText));
-    Exit;
-  end;
-
-  PrependDirToProcessPath(CliPrefixDir);
-
   CheckScript := ExpandConstant('{tmp}\check-tool.mjs');
   try
     ExtractTemporaryFile('check-tool.mjs');
   except
+    DeleteFile(TgzPath);
     DelTree(CliPrefixDir, True, True, True);
     Result := FailPrepare('Failed to extract verification helper (check-tool.mjs): ' + GetExceptionMessage);
     Exit;
   end;
 
-  CmdParams := '/d /c "node "' + CheckScript + '" --mode local --cli-path "' + CliCmdPath + '" --json"';
-  ExecOk := ExecAndCaptureOutput(CmdExe, CmdParams, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode, CheckOut);
-  DeleteFile(CheckScript);
-  LogExecOutput('check-tool', CheckOut);
+  ShowUi := (not WizardSilent()) and (PrepareProgressPage <> nil);
+  PrepareCancelRequested := False;
+  InPrepareExec := True;
 
-  if (not ExecOk) or CheckOut.Error or (ResultCode <> 0) then begin
-    DetailText := JoinOutputLines(CheckOut.StdOut, 6);
-    if DetailText = '' then
-      DetailText := JoinOutputLines(CheckOut.StdErr, 6);
-    DelTree(CliPrefixDir, True, True, True);
-    DetailText :=
-      'Post-install verification (`check-tool.mjs --mode local --json`) failed with exit code ' + IntToStr(ResultCode) + '.' + #13#10 + #13#10 +
-      DetailText;
-    Result := FailPrepare(TrimRight(DetailText));
-    Exit;
+  if ShowUi then begin
+    PrepareProgressPage.Show;
+    WizardForm.CancelButton.Enabled := True;
   end;
 
-  CliInstalledAndVerified := True;
+  try
+    InnerCmd := 'npm.cmd install -g --prefix "' + CliPrefixDir + '" "' + TgzPath + '" --omit=dev --no-audit --no-fund';
+    Log('Running async: ' + InnerCmd);
+
+    ExecOk := RunCmdAsyncWithMessagePump(
+      InnerCmd,
+      NpmLogPath,
+      'Installing npm dependencies...',
+      'Downloading and installing @logo-crafter/cli into ' + CliPrefixDir + ' (may take 15-45 seconds)...',
+      ExitCode,
+      WasCancelled
+    );
+    DeleteFile(TgzPath);
+    LogTempOutputFile('npm-install', NpmLogPath);
+    DetailText := JoinLogFileTail(NpmLogPath, 8);
+    DeleteFile(NpmLogPath);
+
+    if WasCancelled then begin
+      DeleteFile(CheckScript);
+      DelTree(CliPrefixDir, True, True, True);
+      Result := FailPrepare('Setup was cancelled during npm dependency installation.');
+      Exit;
+    end;
+
+    if (not ExecOk) or (ExitCode <> 0) or (not FileExists(CliCmdPath)) then begin
+      DeleteFile(CheckScript);
+      DelTree(CliPrefixDir, True, True, True);
+      DetailText :=
+        'Failed to install @logo-crafter/cli using npm.cmd (exit code ' + IntToStr(ExitCode) + ').' + #13#10 +
+        'Verify internet connectivity and npm registry access (for runtime dependencies such as sharp), then run Setup again.' + #13#10 + #13#10 +
+        DetailText;
+      Result := FailPrepare(TrimRight(DetailText));
+      Exit;
+    end;
+
+    PrependDirToProcessPath(CliPrefixDir);
+
+    InnerCmd := 'node "' + CheckScript + '" --mode local --cli-path "' + CliCmdPath + '" --json';
+    Log('Running async: ' + InnerCmd);
+
+    ExecOk := RunCmdAsyncWithMessagePump(
+      InnerCmd,
+      CheckLogPath,
+      'Verifying CLI & Skill readiness...',
+      'Running local offline pre-flight check (check-tool.mjs)...',
+      ExitCode,
+      WasCancelled
+    );
+    DeleteFile(CheckScript);
+    LogTempOutputFile('check-tool', CheckLogPath);
+    DetailText := JoinLogFileTail(CheckLogPath, 6);
+    DeleteFile(CheckLogPath);
+
+    if WasCancelled then begin
+      DelTree(CliPrefixDir, True, True, True);
+      Result := FailPrepare('Setup was cancelled during post-install verification.');
+      Exit;
+    end;
+
+    if (not ExecOk) or (ExitCode <> 0) then begin
+      DelTree(CliPrefixDir, True, True, True);
+      DetailText :=
+        'Post-install verification (`check-tool.mjs --mode local --json`) failed with exit code ' + IntToStr(ExitCode) + '.' + #13#10 + #13#10 +
+        DetailText;
+      Result := FailPrepare(TrimRight(DetailText));
+      Exit;
+    end;
+
+    CliInstalledAndVerified := True;
+  finally
+    InPrepareExec := False;
+    if ShowUi then
+      PrepareProgressPage.Hide;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

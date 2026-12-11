@@ -1,8 +1,8 @@
-# `@logo-crafter/cli` (`logocrafter` v0.2.1)
+# `@logo-crafter/cli` (`logocrafter` v0.2.2)
 
 AI Agent-first, Free-first local logo creation, SVG vectorization, favicon & Brand Kit CLI powered optionally by Cloudflare Workers AI (`@cf/black-forest-labs/flux-2-klein-4b`).
 
-> **Distribution Status (`v0.2.1`):** `published: false` on public npm registry. Install via the Windows Thin Installer `logo-crafter-setup-0.2.1-win-x64.exe` or the verified local release tarball `logo-crafter-cli-0.2.1.tgz` built in `.out/release/v0.2.1/`. Registry scope ownership (`@logo-crafter/cli`) on public npm is not claimed or verified yet.
+> **Distribution Status (`v0.2.2`):** `published: false` on public npm registry. Install via the Windows Thin Installer `logo-crafter-setup-0.2.2-win-x64.exe` or the verified local release tarball `logo-crafter-cli-0.2.2.tgz` built in `.out/release/v0.2.2/`. Registry scope ownership (`@logo-crafter/cli`) on public npm is not claimed or verified yet.
 
 ## Requirements
 
@@ -11,21 +11,21 @@ AI Agent-first, Free-first local logo creation, SVG vectorization, favicon & Bra
 
 ## Installation
 
-### Recommended: Windows Thin Installer (`logo-crafter-setup-0.2.1-win-x64.exe`)
+### Recommended: Windows Thin Installer (`logo-crafter-setup-0.2.2-win-x64.exe`)
 
-Verify the `.exe` SHA-256 against `SHA256SUMS.txt` (`Get-FileHash .\logo-crafter-setup-0.2.1-win-x64.exe -Algorithm SHA256`), then run `logo-crafter-setup-0.2.1-win-x64.exe`. It verifies Node.js `>= 22.12.0` + `npm.cmd`, installs `logo-crafter-cli-0.2.1.tgz` into `%LOCALAPPDATA%\LogoCrafter\cli\` via `npm.cmd install -g --prefix`, prepends `{app}\cli` to User `PATH`, and installs the 10-file Skill. *(Unsigned `.exe` builds may show Windows Defender SmartScreen — verify the SHA-256 hash first, then choose **More info** -> **Run anyway**.)*
+Verify the `.exe` SHA-256 against `SHA256SUMS.txt` (`Get-FileHash .\logo-crafter-setup-0.2.2-win-x64.exe -Algorithm SHA256`), then run `logo-crafter-setup-0.2.2-win-x64.exe`. It verifies Node.js `>= 22.12.0` + `npm.cmd`, installs `logo-crafter-cli-0.2.2.tgz` into `%LOCALAPPDATA%\LogoCrafter\cli\` via non-blocking async `npm.cmd install -g --prefix`, prepends `{app}\cli` to User `PATH`, and installs the 10-file Skill. *(Unsigned `.exe` builds may show Windows Defender SmartScreen — verify the SHA-256 hash first, then choose **More info** -> **Run anyway**.)*
 
 ### Manual Installation (From Local Release Tarball)
 
 ```powershell
 # Option A: Isolated or global CLI install from local tarball
-npm install -g .\logo-crafter-cli-0.2.1.tgz
+npm install -g .\logo-crafter-cli-0.2.2.tgz
 
 # Option B: Project-local CLI dependency from local tarball
-npm install .\logo-crafter-cli-0.2.1.tgz
+npm install .\logo-crafter-cli-0.2.2.tgz
 ```
 
-*(Optional custom prefix without mutating user-global npm settings: `npm install -g --prefix .\cli-prefix .\logo-crafter-cli-0.2.1.tgz`.)*
+*(Optional custom prefix without mutating user-global npm settings: `npm install -g --prefix .\cli-prefix .\logo-crafter-cli-0.2.2.tgz`.)*
 
 Verify installation completely offline (`0` network calls):
 

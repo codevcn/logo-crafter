@@ -1,11 +1,11 @@
-# Logo Crafter User Guide (`v0.2.1`)
+# Logo Crafter User Guide (`v0.2.2`)
 
 Logo Crafter provides a Windows 11 (`x64`) Hybrid Release (Method C) built from two independent open-source (`MIT`) deliverables:
-1. **`@logo-crafter/cli` (`logocrafter` v0.2.1)**: deterministic logo creation, image processing, SVG vectorization, favicon export, and printable Brand Kit generator (`Node.js >= 22.12.0`, `"os": ["win32"]`).
-2. **`logo-crafter` Agent Skill (`logo-crafter-skill-0.2.1.zip`)**: portable Agent Skills instructions and shell-free pre-flight helper (`scripts/check-tool.mjs`) with zero npm dependencies and no pnpm monorepo dependency.
+1. **`@logo-crafter/cli` (`logocrafter` v0.2.2)**: deterministic logo creation, image processing, SVG vectorization, favicon export, and printable Brand Kit generator (`Node.js >= 22.12.0`, `"os": ["win32"]`).
+2. **`logo-crafter` Agent Skill (`logo-crafter-skill-0.2.2.zip`)**: portable Agent Skills instructions and shell-free pre-flight helper (`scripts/check-tool.mjs`) with zero npm dependencies and no pnpm monorepo dependency.
 
 > **Important Boundaries:**
-> - **Release Status (`v0.2.1`):** Published **`false`** on the public npm registry. Install via `logo-crafter-setup-0.2.1-win-x64.exe` or the local `.tgz` release tarball (`logo-crafter-cli-0.2.1.tgz`); do **not** run `npm install -g @logo-crafter/cli` against the public registry unless a release is explicitly authorized and published later.
+> - **Release Status (`v0.2.2`):** Published **`false`** on the public npm registry. Install via `logo-crafter-setup-0.2.2-win-x64.exe` or the local `.tgz` release tarball (`logo-crafter-cli-0.2.2.tgz`); do **not** run `npm install -g @logo-crafter/cli` against the public registry unless a release is explicitly authorized and published later.
 > - **Local-First Execution:** `inspect`, `remove-bg`, `resize`, `palette`, `vectorize`, `favicon`, and `brand-kit` execute completely offline with zero Cloudflare account or `setup`/`init` setup.
 > - **AI Accounting & Billing:** Cloudflare AI requests (`generate`, `edit`) track conservative local safety limits in `centiNeurons` (`estimatedUsage`, `localTrackedUsage`, `providerReportedUsage: null`). Local ledger counts enforcement ceilings only and do **not** replace Cloudflare dashboard billing telemetry.
 > - **Trademark Disclaimer:** Logo Crafter helps design and package brand visuals; it does **not** perform legal trademark clearance or guarantee uniqueness.
@@ -16,16 +16,16 @@ Logo Crafter provides a Windows 11 (`x64`) Hybrid Release (Method C) built from 
 
 Prerequisites: **Windows 11 (`x64`)** and **Node.js `>= 22.12.0`** (with `npm.cmd`).
 
-### Option A (Recommended) — Windows Thin Installer (`logo-crafter-setup-0.2.1-win-x64.exe`)
+### Option A (Recommended) — Windows Thin Installer (`logo-crafter-setup-0.2.2-win-x64.exe`)
 
-1. Verify the installer's SHA-256 checksum against `.out/release/v0.2.1/SHA256SUMS.txt`:
+1. Verify the installer's SHA-256 checksum against `.out/release/v0.2.2/SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\logo-crafter-setup-0.2.1-win-x64.exe -Algorithm SHA256
+   Get-FileHash .\logo-crafter-setup-0.2.2-win-x64.exe -Algorithm SHA256
    ```
-   > **Windows Defender SmartScreen Note:** `logo-crafter-setup-0.2.1-win-x64.exe` is currently **unsigned**, so Windows Defender SmartScreen may display *"Windows protected your PC"*. After verifying that the SHA-256 hash matches `SHA256SUMS.txt`, select **More info** -> **Run anyway**.
-2. Launch `logo-crafter-setup-0.2.1-win-x64.exe` (runs with `PrivilegesRequired=lowest`, no administrator elevation needed):
+   > **Windows Defender SmartScreen Note:** `logo-crafter-setup-0.2.2-win-x64.exe` is currently **unsigned**, so Windows Defender SmartScreen may display *"Windows protected your PC"*. After verifying that the SHA-256 hash matches `SHA256SUMS.txt`, select **More info** -> **Run anyway**.
+2. Launch `logo-crafter-setup-0.2.2-win-x64.exe` (runs with `PrivilegesRequired=lowest`, no administrator elevation needed):
    - Pre-flight (`InitializeSetup`) verifies `node -v >= 22.12.0` and `npm.cmd --version`, aborting clearly with `https://nodejs.org/` guidance if missing or outdated.
-   - Stages `logo-crafter-cli-0.2.1.tgz` temporarily and runs `npm.cmd install -g --prefix "{app}\cli" "{tmp}\logo-crafter-cli-0.2.1.tgz" --omit=dev --no-audit --no-fund` into `%LOCALAPPDATA%\LogoCrafter\cli\` (requires network/npm cache access on install).
+   - Displays a responsive marquee progress page (`Installing npm dependencies...` -> `Verifying CLI & Skill readiness...`) while staging `logo-crafter-cli-0.2.2.tgz` temporarily and running hidden `npm.cmd install -g --prefix "{app}\cli" "{tmp}\logo-crafter-cli-0.2.2.tgz" --omit=dev --no-audit --no-fund` into `%LOCALAPPDATA%\LogoCrafter\cli\` (requires network/npm cache access on install).
    - Prepends `%LOCALAPPDATA%\LogoCrafter\cli` to the front of User `PATH` (`HKCU\Environment\Path`, stripping duplicates and without setting `LOGOCRAFTER_CLI_BIN`), and warns if an older conflicting shim is detected elsewhere on `PATH` (e.g., System `PATH`).
    - Copies the pristine `10`-file Skill to `%LOCALAPPDATA%\LogoCrafter\skill\logo-crafter\` plus `LICENSE` and `THIRD-PARTY-NOTICES.md`.
    - Under `[Tasks]` (all 3 checked by default, opt-out checkboxes), installs the `10`-file Skill into your global AI Agent directories:
@@ -37,19 +37,19 @@ Prerequisites: **Windows 11 (`x64`)** and **Node.js `>= 22.12.0`** (with `npm.cm
      - **Configure optional Cloudflare credentials:** `cmd /k ""{app}\cli\logocrafter.cmd" setup"`
 3. Uninstalling removes `{app}\cli`, `{app}\skill`, `{app}` (`dirifempty` so `credentials.txt` and `ledger.json` remain preserved if stored there), removes only `{app}\cli` from User `PATH`, and deletes only the `logo-crafter` directories inside those 3 global skill folders while preserving parent folders (`uninsneveruninstall`).
 
-### Option B — Manual CLI Tarball (`logo-crafter-cli-0.2.1.tgz`)
+### Option B — Manual CLI Tarball (`logo-crafter-cli-0.2.2.tgz`)
 
 ```powershell
 # Clean isolated global prefix (avoids mutating global npm prefix):
-npm install -g --prefix "$env:LOCALAPPDATA\logo-crafter-cli" .\logo-crafter-cli-0.2.1.tgz
+npm install -g --prefix "$env:LOCALAPPDATA\logo-crafter-cli" .\logo-crafter-cli-0.2.2.tgz
 
 # Or standard global install from local tarball:
-npm install -g .\logo-crafter-cli-0.2.1.tgz
+npm install -g .\logo-crafter-cli-0.2.2.tgz
 
 # Or project-local consumer dependency:
 mkdir my-brand-workspace; cd my-brand-workspace
 npm init -y
-npm install .\path\to\logo-crafter-cli-0.2.1.tgz
+npm install .\path\to\logo-crafter-cli-0.2.2.tgz
 npx logocrafter --version --json
 ```
 
@@ -63,11 +63,11 @@ logocrafter doctor --json
 
 ---
 
-## 2. Installing the Standalone Agent Skill (`logo-crafter-skill-0.2.1.zip`)
+## 2. Installing the Standalone Agent Skill (`logo-crafter-skill-0.2.2.zip`)
 
-*(Skip this if you already selected the global skill tasks in `logo-crafter-setup-0.2.1-win-x64.exe`.)*
+*(Skip this if you already selected the global skill tasks in `logo-crafter-setup-0.2.2-win-x64.exe`.)*
 
-1. Extract `logo-crafter-skill-0.2.1.zip` (never requires `pnpm` or repo checkout).
+1. Extract `logo-crafter-skill-0.2.2.zip` (never requires `pnpm` or repo checkout).
 2. Copy **only** the `logo-crafter/` folder (`10` core files) into your Agent host Skill directory:
    - **Codex CLI (global / project):** `%USERPROFILE%\.agents\skills\logo-crafter\` or `.agents\skills\logo-crafter\`
    - **Antigravity (global / project):** `%USERPROFILE%\.gemini\config\skills\logo-crafter\` or `.agents\skills\logo-crafter\` *(legacy `.agent\skills\logo-crafter\` also supported)*
