@@ -10,8 +10,6 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, "..");
 
-const CLI_VERSION = "0.1.0";
-
 export const RELEASE_LIMITS = Object.freeze({
   maxManifestBytes: 512 * 1024,
   maxSumsBytes: 64 * 1024,
@@ -24,8 +22,50 @@ export const RELEASE_LIMITS = Object.freeze({
   maxSkillUncompressedBytes: 1 * 1024 * 1024,
   maxSkillEntryCount: 32,
   maxSkillEntryBytes: 256 * 1024,
+  minInstallerExeBytes: 1024,
+  maxInstallerExeBytes: 64 * 1024 * 1024,
   maxPaxHeaderBytes: 4096,
 });
+
+export function assertWindowsOnlyOsField(osField, label = "package.json") {
+  if (!Array.isArray(osField) || osField.length !== 1 || osField[0] !== "win32") {
+    throw new Error(`${label} must declare "os": ["win32"], got ${JSON.stringify(osField ?? null)}`);
+  }
+}
+
+export function readTargetCliPackageMeta(repoRoot = DEFAULT_REPO_ROOT) {
+  const pkgPath = path.join(path.resolve(repoRoot), "packages", "cli", "package.json");
+  if (!fs.existsSync(pkgPath)) {
+    throw new Error(`Missing packages/cli/package.json at ${pkgPath}`);
+  }
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  if (pkg?.name !== "@logo-crafter/cli") {
+    throw new Error(`Unexpected CLI package name: ${pkg?.name}`);
+  }
+  if (typeof pkg.version !== "string" || !/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(pkg.version.trim())) {
+    throw new Error(`Invalid CLI version in packages/cli/package.json: ${pkg?.version}`);
+  }
+  const version = pkg.version.trim();
+  const osList = Array.isArray(pkg.os) ? pkg.os : null;
+  if (version !== "0.1.0") {
+    assertWindowsOnlyOsField(osList, "packages/cli/package.json");
+  }
+  return {
+    name: pkg.name,
+    version,
+    license: pkg.license,
+    os: osList,
+    raw: pkg,
+  };
+}
+
+export function getReleaseArtifactNames(cliVersion) {
+  return {
+    tgzName: `logo-crafter-cli-${cliVersion}.tgz`,
+    zipName: `logo-crafter-skill-${cliVersion}.zip`,
+    installerExeName: `logo-crafter-setup-${cliVersion}-win-x64.exe`,
+  };
+}
 
 const REQUIRED_SKILL_CORE_PATHS = Object.freeze([
   "logo-crafter/SKILL.md",
@@ -46,49 +86,53 @@ export const EXPECTED_SKILL_ARCHIVE_PATHS = Object.freeze(
   ),
 );
 
-export const REQUIRED_FINAL_CHECKSUM_PATHS = Object.freeze(
-  [
-    `logo-crafter-cli-${CLI_VERSION}.tgz`,
-    `logo-crafter-skill-${CLI_VERSION}.zip`,
-    "release-manifest.json",
-    "licenses/consumer-dependencies-linux.json",
-    "licenses/consumer-dependencies-windows.json",
-    "licenses/consumer-package-lock-linux.json",
-    "licenses/consumer-package-lock-windows.json",
-    "licenses/production-dependencies-linux.json",
-    "licenses/production-dependencies-windows.json",
-  ].sort((a, b) => a.localeCompare(b)),
-);
-
-const RECOGNIZED_LICENSE_FILES = new Set([
-  "consumer-dependencies-linux.json",
+export const RECOGNIZED_LICENSE_FILES = new Set([
   "consumer-dependencies-windows.json",
-  "consumer-package-lock-linux.json",
   "consumer-package-lock-windows.json",
-  "production-dependencies-linux.json",
   "production-dependencies-windows.json",
 ]);
 
-const EXPECTED_BASELINE_DIGESTS = Object.freeze({
+export function getRequiredFinalChecksumPaths(cliVersion, { includeInstaller = false } = {}) {
+  const { tgzName, zipName, installerExeName } = getReleaseArtifactNames(cliVersion);
+  const paths = [
+    tgzName,
+    zipName,
+    "release-manifest.json",
+    "licenses/consumer-dependencies-windows.json",
+    "licenses/consumer-package-lock-windows.json",
+    "licenses/production-dependencies-windows.json",
+  ];
+  if (includeInstaller) {
+    paths.push(installerExeName);
+  }
+  return paths.sort((a, b) => a.localeCompare(b));
+}
+
+export const EXPECTED_BASELINE_DIGESTS = Object.freeze({
   "pnpm-lock.yaml": {
     bytes: 57018,
     sha256: "0e27055df5479c9f38a5a525e6067b090a8933fa852593006d1c5089a731ef8f",
+    optionalIfAbsent: false,
   },
   "poc/.out/cloudflare/cloudflare-ledger.json": {
     bytes: 1444,
     sha256: "2ba7204494874ab2383cf3e5d17b9b484881ac133571634a455f83d9b0729d82",
+    optionalIfAbsent: true,
   },
   "packages/cli/.live-out/live-e2e-report.json": {
     bytes: 3274,
     sha256: "2758295aa681a0c8f69a7195f02fe28461330de02511904819146a3462945f85",
+    optionalIfAbsent: true,
   },
   "packages/cli/.live-out/live02-icon-1024.png": {
     bytes: 277287,
     sha256: "0b16349a94430e5d182ff438007852287107b41f9f8713f63a25a2747c8f0580",
+    optionalIfAbsent: true,
   },
   "packages/cli/.live-out/live05-edit-single.png": {
     bytes: 263400,
     sha256: "a3e72a5d7f027ae31e7f619522c9d47002b67edeb1c8256d6fe30407da03d4e4",
+    optionalIfAbsent: true,
   },
 });
 
@@ -529,22 +573,45 @@ function parseUtf8JsonBounded(filePath, maxBytes, label, releaseReal) {
   return JSON.parse(text);
 }
 
-export function verifyConsumerLockfileRecord(lockObj, actualCliSriSha512, label) {
+export function verifyWindowsInstallerFile(exePath, expectedName, releaseReal = null) {
+  const exeBuf = readRegularFileBounded(
+    exePath,
+    RELEASE_LIMITS.maxInstallerExeBytes,
+    `Windows installer (${expectedName})`,
+    releaseReal,
+  );
+  if (exeBuf.length < RELEASE_LIMITS.minInstallerExeBytes || exeBuf[0] !== 0x4d || exeBuf[1] !== 0x5a) {
+    throw new Error(`Invalid PE/MZ header or truncated Windows installer executable: ${expectedName}`);
+  }
+  return {
+    filename: expectedName,
+    bytes: exeBuf.length,
+    sha256: sha256Buffer(exeBuf),
+  };
+}
+
+export function verifyConsumerLockfileRecord(
+  lockObj,
+  actualCliSriSha512,
+  label,
+  cliVersion = readTargetCliPackageMeta(DEFAULT_REPO_ROOT).version,
+) {
+  const { tgzName } = getReleaseArtifactNames(cliVersion);
   if (!lockObj || (lockObj.lockfileVersion !== 2 && lockObj.lockfileVersion !== 3)) {
     throw new Error(`Unsupported or missing lockfileVersion in ${label}`);
   }
   const rootDep = lockObj.packages?.[""]?.dependencies?.["@logo-crafter/cli"];
-  if (rootDep !== `file:logo-crafter-cli-${CLI_VERSION}.tgz`) {
+  if (rootDep !== `file:${tgzName}`) {
     throw new Error(`Consumer lockfile root dependency mismatch in ${label}: ${rootDep}`);
   }
   const pkgRec = lockObj.packages?.["node_modules/@logo-crafter/cli"];
   if (!pkgRec || typeof pkgRec !== "object") {
     throw new Error(`Missing packages["node_modules/@logo-crafter/cli"] entry in ${label}`);
   }
-  if (pkgRec.version !== CLI_VERSION) {
+  if (pkgRec.version !== cliVersion) {
     throw new Error(`Consumer lockfile CLI version mismatch in ${label}: ${pkgRec.version}`);
   }
-  if (pkgRec.resolved !== `file:logo-crafter-cli-${CLI_VERSION}.tgz`) {
+  if (pkgRec.resolved !== `file:${tgzName}`) {
     throw new Error(`Consumer lockfile resolved tarball mismatch in ${label}: ${pkgRec.resolved}`);
   }
   if (
@@ -556,7 +623,7 @@ export function verifyConsumerLockfileRecord(lockObj, actualCliSriSha512, label)
   }
   if (lockObj.dependencies?.["@logo-crafter/cli"]) {
     const depRec = lockObj.dependencies["@logo-crafter/cli"];
-    if (depRec.version !== CLI_VERSION || (actualCliSriSha512 !== null && depRec.integrity !== actualCliSriSha512)) {
+    if (depRec.version !== cliVersion || (actualCliSriSha512 !== null && depRec.integrity !== actualCliSriSha512)) {
       throw new Error(`Consumer lockfile v2 dependencies entry mismatch in ${label}`);
     }
   }
@@ -574,7 +641,13 @@ const EXPECTED_DIRECT_RUNTIME_DEPS = Object.freeze([
   "zod",
 ]);
 
-export function verifyDependencyInventoryRecord(depObj, expectedPlatform, expectedAuditMode, label) {
+export function verifyDependencyInventoryRecord(
+  depObj,
+  expectedPlatform,
+  expectedAuditMode,
+  label,
+  cliVersion = readTargetCliPackageMeta(DEFAULT_REPO_ROOT).version,
+) {
   if (
     !depObj ||
     typeof depObj !== "object" ||
@@ -582,9 +655,10 @@ export function verifyDependencyInventoryRecord(depObj, expectedPlatform, expect
     depObj.schemaVersion !== 1 ||
     depObj.auditScope !== "technical-dependency-and-notice-audit" ||
     depObj.platform !== expectedPlatform ||
+    expectedPlatform !== "windows" ||
     depObj.mode !== expectedAuditMode ||
     depObj.rootPackage?.name !== "@logo-crafter/cli" ||
-    depObj.rootPackage?.version !== CLI_VERSION ||
+    depObj.rootPackage?.version !== cliVersion ||
     depObj.rootPackage?.license !== "MIT" ||
     depObj.unresolvedCount !== 0 ||
     !depObj.licenseSummary ||
@@ -597,6 +671,9 @@ export function verifyDependencyInventoryRecord(depObj, expectedPlatform, expect
     depObj.packageCount !== depObj.packages.length
   ) {
     throw new Error(`Invalid dependency inventory metadata, schema, or unresolved findings in ${label}`);
+  }
+  if (cliVersion !== "0.1.0") {
+    assertWindowsOnlyOsField(depObj.rootPackage?.os, `${label} rootPackage`);
   }
 
   const seenAssets = new Set();
@@ -682,7 +759,8 @@ export function verifyDependencyInventoryRecord(depObj, expectedPlatform, expect
   }
 }
 
-function collectReleaseDiskRelPaths(resolvedReleaseDir) {
+function collectReleaseDiskRelPaths(resolvedReleaseDir, cliVersion) {
+  const { tgzName, zipName, installerExeName } = getReleaseArtifactNames(cliVersion);
   const relFiles = [];
   for (const topEntry of fs.readdirSync(resolvedReleaseDir, { withFileTypes: true })) {
     const topPath = path.join(resolvedReleaseDir, topEntry.name);
@@ -708,8 +786,9 @@ function collectReleaseDiskRelPaths(resolvedReleaseDir) {
       continue;
     }
     const allowedTopFile =
-      topEntry.name === `logo-crafter-cli-${CLI_VERSION}.tgz` ||
-      topEntry.name === `logo-crafter-skill-${CLI_VERSION}.zip` ||
+      topEntry.name === tgzName ||
+      topEntry.name === zipName ||
+      topEntry.name === installerExeName ||
       topEntry.name === "release-manifest.json" ||
       topEntry.name === "SHA256SUMS.txt";
     if (!allowedTopFile || !st.isFile()) {
@@ -726,8 +805,14 @@ function verifyChecksumsStrict(
   sumsBuf,
   resolvedReleaseDir,
   mode,
-  { requireExactDiskCoverage = true, allowPendingLicensesInDir = false } = {},
+  {
+    cliVersion,
+    requireExactDiskCoverage = true,
+    allowPendingLicensesInDir = false,
+    allowPendingInstaller = false,
+  } = {},
 ) {
+  const { tgzName, zipName, installerExeName } = getReleaseArtifactNames(cliVersion);
   const releaseReal = fs.realpathSync(resolvedReleaseDir);
   const rawText = new TextDecoder("utf-8", { fatal: true }).decode(sumsBuf);
   const lines = rawText
@@ -750,10 +835,14 @@ function verifyChecksumsStrict(
     if (sumMap.has(relPath)) {
       throw new Error(`Duplicate SHA256SUMS entry: ${relPath}`);
     }
+    const maxBytes =
+      relPath === installerExeName
+        ? RELEASE_LIMITS.maxInstallerExeBytes
+        : Math.max(RELEASE_LIMITS.maxCliTgzBytes, RELEASE_LIMITS.maxJsonArtifactBytes);
     const diskPath = path.join(resolvedReleaseDir, ...relPath.split("/"));
     const diskBuf = readRegularFileBounded(
       diskPath,
-      Math.max(RELEASE_LIMITS.maxCliTgzBytes, RELEASE_LIMITS.maxJsonArtifactBytes),
+      maxBytes,
       `checksum target (${relPath})`,
       releaseReal,
     );
@@ -766,28 +855,29 @@ function verifyChecksumsStrict(
 
   const actualKeys = [...sumMap.keys()].sort((a, b) => a.localeCompare(b));
   if (mode === "final") {
-    if (JSON.stringify(actualKeys) !== JSON.stringify([...REQUIRED_FINAL_CHECKSUM_PATHS])) {
+    const expectedFinalPaths = getRequiredFinalChecksumPaths(cliVersion, {
+      includeInstaller: sumMap.has(installerExeName),
+    });
+    if (JSON.stringify(actualKeys) !== JSON.stringify(expectedFinalPaths)) {
       throw new Error(
-        `SHA256SUMS.txt inventory mismatch in final mode: got [${actualKeys.join(", ")}], expected [${REQUIRED_FINAL_CHECKSUM_PATHS.join(", ")}]`,
+        `SHA256SUMS.txt inventory mismatch in final mode: got [${actualKeys.join(", ")}], expected [${expectedFinalPaths.join(", ")}]`,
       );
     }
   } else {
-    // Stage-build mode requires core release outputs + at least one platform dependency report and zero unrecognized files
-    for (const reqKey of [`logo-crafter-cli-${CLI_VERSION}.tgz`, `logo-crafter-skill-${CLI_VERSION}.zip`, "release-manifest.json"]) {
+    // Stage-build mode requires core release outputs + Windows production dependency report and zero unrecognized files
+    for (const reqKey of [tgzName, zipName, "release-manifest.json"]) {
       if (!sumMap.has(reqKey)) {
         throw new Error(`Missing required stage-build checksum entry: ${reqKey}`);
       }
     }
-    const hasPlatformDep =
-      sumMap.has("licenses/production-dependencies-windows.json") ||
-      sumMap.has("licenses/production-dependencies-linux.json");
-    if (!hasPlatformDep) {
-      throw new Error("Stage-build SHA256SUMS.txt missing platform production dependency audit");
+    if (!sumMap.has("licenses/production-dependencies-windows.json")) {
+      throw new Error("Stage-build SHA256SUMS.txt missing Windows production dependency audit");
     }
     for (const k of actualKeys) {
       const topOrLic =
-        k === `logo-crafter-cli-${CLI_VERSION}.tgz` ||
-        k === `logo-crafter-skill-${CLI_VERSION}.zip` ||
+        k === tgzName ||
+        k === zipName ||
+        k === installerExeName ||
         k === "release-manifest.json" ||
         (k.startsWith("licenses/") && RECOGNIZED_LICENSE_FILES.has(k.slice("licenses/".length)));
       if (!topOrLic) {
@@ -797,10 +887,13 @@ function verifyChecksumsStrict(
   }
 
   if (requireExactDiskCoverage) {
-    const diskRelPaths = collectReleaseDiskRelPaths(resolvedReleaseDir);
+    const diskRelPaths = collectReleaseDiskRelPaths(resolvedReleaseDir, cliVersion);
     for (const diskRel of diskRelPaths) {
       if (!sumMap.has(diskRel)) {
         if (allowPendingLicensesInDir && diskRel.startsWith("licenses/")) {
+          continue;
+        }
+        if (allowPendingInstaller && diskRel === installerExeName) {
           continue;
         }
         throw new Error(`Release file on disk missing from SHA256SUMS.txt: ${diskRel}`);
@@ -812,16 +905,22 @@ function verifyChecksumsStrict(
 
 export function verifyReleaseArtifactsSync({
   repoRoot = DEFAULT_REPO_ROOT,
-  releaseDir = path.join(DEFAULT_REPO_ROOT, ".out", "release", `v${CLI_VERSION}`),
+  releaseDir,
   mode = "final",
   requireExactDiskCoverage = true,
   allowPendingLicensesInDir = false,
+  allowPendingInstaller = false,
 } = {}) {
   if (mode !== "final" && mode !== "stage-build") {
     throw new Error(`Invalid verify mode: ${mode}`);
   }
   const resolvedRoot = path.resolve(repoRoot);
-  const resolvedReleaseDir = path.resolve(releaseDir);
+  const cliMeta = readTargetCliPackageMeta(resolvedRoot);
+  const cliVersion = cliMeta.version;
+  const { tgzName, zipName, installerExeName } = getReleaseArtifactNames(cliVersion);
+  const resolvedReleaseDir = path.resolve(
+    releaseDir ?? path.join(resolvedRoot, ".out", "release", `v${cliVersion}`),
+  );
 
   if (!fs.existsSync(resolvedReleaseDir)) {
     throw new Error(`Missing release directory: ${resolvedReleaseDir}`);
@@ -834,8 +933,9 @@ export function verifyReleaseArtifactsSync({
 
   const manifestPath = path.join(resolvedReleaseDir, "release-manifest.json");
   const sumsPath = path.join(resolvedReleaseDir, "SHA256SUMS.txt");
-  const tgzPath = path.join(resolvedReleaseDir, `logo-crafter-cli-${CLI_VERSION}.tgz`);
-  const zipPath = path.join(resolvedReleaseDir, `logo-crafter-skill-${CLI_VERSION}.zip`);
+  const tgzPath = path.join(resolvedReleaseDir, tgzName);
+  const zipPath = path.join(resolvedReleaseDir, zipName);
+  const exePath = path.join(resolvedReleaseDir, installerExeName);
 
   const manifestBuf = readRegularFileBounded(manifestPath, RELEASE_LIMITS.maxManifestBytes, "release-manifest.json", releaseReal);
   const sumsBuf = readRegularFileBounded(sumsPath, RELEASE_LIMITS.maxSumsBytes, "SHA256SUMS.txt", releaseReal);
@@ -845,7 +945,7 @@ export function verifyReleaseArtifactsSync({
   const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestBuf));
   if (
     manifest.schemaVersion !== 1 ||
-    manifest.releaseVersion !== CLI_VERSION ||
+    manifest.releaseVersion !== cliVersion ||
     manifest.taskId !== "TASK-006" ||
     manifest.published !== false ||
     Object.prototype.hasOwnProperty.call(manifest, "manifestSha256")
@@ -855,15 +955,17 @@ export function verifyReleaseArtifactsSync({
 
   // 1. Strict checksum inventory verification (including disk-vs-manifest symmetry)
   const sumMap = verifyChecksumsStrict(sumsBuf, resolvedReleaseDir, mode, {
+    cliVersion,
     requireExactDiskCoverage,
     allowPendingLicensesInDir,
+    allowPendingInstaller,
   });
   const tgzHash = sha256Buffer(tgzBuf);
   const actualCliSriSha512 = sha512SriBuffer(tgzBuf);
   const zipHash = sha256Buffer(zipBuf);
 
   if (
-    manifest.artifacts?.cliTarball?.filename !== `logo-crafter-cli-${CLI_VERSION}.tgz` ||
+    manifest.artifacts?.cliTarball?.filename !== tgzName ||
     manifest.artifacts.cliTarball.bytes !== tgzBuf.length ||
     manifest.artifacts.cliTarball.sha256 !== tgzHash ||
     manifest.artifacts.cliTarball.sriSha512 !== actualCliSriSha512
@@ -871,7 +973,7 @@ export function verifyReleaseArtifactsSync({
     throw new Error("CLI tarball size/sha256/sriSha512 mismatch with release-manifest.json");
   }
   if (
-    manifest.artifacts?.skillArchive?.filename !== `logo-crafter-skill-${CLI_VERSION}.zip` ||
+    manifest.artifacts?.skillArchive?.filename !== zipName ||
     manifest.artifacts.skillArchive.bytes !== zipBuf.length ||
     manifest.artifacts.skillArchive.sha256 !== zipHash ||
     manifest.artifacts.skillArchive.entryCount !== 13
@@ -879,21 +981,77 @@ export function verifyReleaseArtifactsSync({
     throw new Error("Skill archive size/hash/count mismatch with release-manifest.json");
   }
 
+  // Verify Method C Windows Thin Installer .exe symmetry & PE signature when present
+  const hasExeOnDisk = fs.existsSync(exePath);
+  const hasExeInManifest = manifest.artifacts?.windowsInstaller !== undefined && manifest.artifacts?.windowsInstaller !== null;
+  const hasExeInSums = sumMap.has(installerExeName);
+  let verifiedInstallerMeta = null;
+  if (hasExeOnDisk || hasExeInManifest || hasExeInSums) {
+    if (allowPendingInstaller && hasExeOnDisk && !hasExeInManifest && !hasExeInSums) {
+      verifiedInstallerMeta = verifyWindowsInstallerFile(exePath, installerExeName, releaseReal);
+    } else {
+      if (!hasExeOnDisk || !hasExeInManifest || !hasExeInSums) {
+        throw new Error(
+          `Windows installer symmetry mismatch across disk, release-manifest.json, and SHA256SUMS.txt for ${installerExeName}`,
+        );
+      }
+      verifiedInstallerMeta = verifyWindowsInstallerFile(exePath, installerExeName, releaseReal);
+      const mInst = manifest.artifacts.windowsInstaller;
+      if (
+        mInst.filename !== installerExeName ||
+        mInst.bytes !== verifiedInstallerMeta.bytes ||
+        mInst.sha256 !== verifiedInstallerMeta.sha256
+      ) {
+        throw new Error("Windows installer size/sha256 mismatch with release-manifest.json");
+      }
+      if (sumMap.get(installerExeName) !== verifiedInstallerMeta.sha256) {
+        throw new Error("Windows installer SHA256SUMS.txt mismatch");
+      }
+    }
+  }
+
   // Verify baselines recorded inside manifest match immutable contract
   for (const [bRel, expected] of Object.entries(EXPECTED_BASELINE_DIGESTS)) {
     const rec = manifest.immutableBaselines?.[bRel];
-    if (!rec || rec.bytes !== expected.bytes || rec.sha256 !== expected.sha256 || rec.matches !== true) {
-      throw new Error(`Immutable baseline mismatch recorded inside release-manifest.json for ${bRel}`);
+    const diskBaselinePath = path.join(resolvedRoot, ...bRel.split("/"));
+    let diskExists = false;
+    if (fs.existsSync(diskBaselinePath)) {
+      const bSt = fs.lstatSync(diskBaselinePath);
+      if (bSt.isSymbolicLink() || !bSt.isFile()) {
+        throw new Error(`Unsafe symlink or non-regular baseline file on disk: ${bRel}`);
+      }
+      const diskBuf = fs.readFileSync(diskBaselinePath);
+      if (diskBuf.length !== expected.bytes || sha256Buffer(diskBuf) !== expected.sha256) {
+        throw new Error(`Immutable baseline mismatch on disk for ${bRel}`);
+      }
+      diskExists = true;
+    }
+
+    if (expected.optionalIfAbsent && !diskExists) {
+      const validAbsent =
+        rec && rec.present === false && rec.matches === null && rec.bytes === null && rec.sha256 === null;
+      const validPresent =
+        rec && rec.bytes === expected.bytes && rec.sha256 === expected.sha256 && rec.matches === true;
+      if (!validAbsent && !validPresent) {
+        throw new Error(`Immutable baseline mismatch recorded inside release-manifest.json for ${bRel}`);
+      }
+    } else {
+      if (
+        !rec ||
+        rec.present === false ||
+        rec.bytes !== expected.bytes ||
+        rec.sha256 !== expected.sha256 ||
+        rec.matches !== true
+      ) {
+        throw new Error(`Immutable baseline mismatch recorded inside release-manifest.json for ${bRel}`);
+      }
     }
   }
 
   const licSpecChecks = [
     ["consumer-package-lock-windows.json", "lockfile", "windows", null],
-    ["consumer-package-lock-linux.json", "lockfile", "linux", null],
     ["production-dependencies-windows.json", "inventory", "windows", "monorepo-prod"],
-    ["production-dependencies-linux.json", "inventory", "linux", "monorepo-prod"],
     ["consumer-dependencies-windows.json", "inventory", "windows", "clean-npm-consumer"],
-    ["consumer-dependencies-linux.json", "inventory", "linux", "clean-npm-consumer"],
   ];
 
   const parsedLicenses = new Map();
@@ -907,9 +1065,9 @@ export function verifyReleaseArtifactsSync({
     }
     const parsed = parseUtf8JsonBounded(fullLicPath, RELEASE_LIMITS.maxJsonArtifactBytes, `licenses/${licFile}`, releaseReal);
     if (kind === "lockfile") {
-      verifyConsumerLockfileRecord(parsed, actualCliSriSha512, `licenses/${licFile}`);
+      verifyConsumerLockfileRecord(parsed, actualCliSriSha512, `licenses/${licFile}`, cliVersion);
     } else {
-      verifyDependencyInventoryRecord(parsed, plat, auditMode, `licenses/${licFile}`);
+      verifyDependencyInventoryRecord(parsed, plat, auditMode, `licenses/${licFile}`, cliVersion);
     }
     parsedLicenses.set(`licenses/${licFile}`, parsed);
   }
@@ -925,19 +1083,24 @@ export function verifyReleaseArtifactsSync({
       vo.canonicalCliSriSha512 !== actualCliSriSha512 ||
       vo.canonicalSkillSha256 !== zipHash ||
       vo.windows?.passed !== true ||
-      vo.linux?.passed !== true ||
-      vo.windows?.consumerLockfileTarballSri !== actualCliSriSha512 ||
-      vo.linux?.consumerLockfileTarballSri !== actualCliSriSha512 ||
-      vo.crossOsNormalizedEquivalence?.ok !== true
+      vo.windows?.consumerLockfileTarballSri !== actualCliSriSha512
     ) {
       throw new Error("Final release-manifest verificationOutcomes incomplete or mismatched against canonical archives");
+    }
+    if (vo.windowsInstallerSha256 !== undefined) {
+      if (!verifiedInstallerMeta || vo.windowsInstallerSha256 !== verifiedInstallerMeta.sha256) {
+        throw new Error("Final release-manifest verificationOutcomes.windowsInstallerSha256 mismatch");
+      }
     }
   } else {
     if (manifest.stage !== "build-stage") {
       throw new Error(`Stage-build verification requires manifest.stage === "build-stage", got ${manifest.stage}`);
     }
     const activeRel = manifest.dependencyAudit?.activePlatformInventory?.path;
-    const activeRecord = typeof activeRel === "string" ? parsedLicenses.get(activeRel) : null;
+    if (activeRel !== "licenses/production-dependencies-windows.json") {
+      throw new Error(`Stage-build activePlatformInventory must target Windows inventory, got ${activeRel}`);
+    }
+    const activeRecord = parsedLicenses.get(activeRel);
     if (!activeRecord) {
       throw new Error(`Stage-build activePlatformInventory missing or unverified on disk: ${activeRel}`);
     }
@@ -1005,13 +1168,16 @@ export function verifyReleaseArtifactsSync({
   const packedPkg = JSON.parse(tarByRel.get("package.json").data.toString("utf8"));
   if (
     packedPkg.name !== "@logo-crafter/cli" ||
-    packedPkg.version !== CLI_VERSION ||
+    packedPkg.version !== cliVersion ||
     packedPkg.bin?.logocrafter !== "./dist/index.js" ||
     packedPkg.scripts?.install ||
     packedPkg.scripts?.postinstall ||
     packedPkg.scripts?.preinstall
   ) {
     throw new Error("Invalid CLI tarball package.json metadata or forbidden lifecycle script");
+  }
+  if (cliVersion !== "0.1.0") {
+    assertWindowsOnlyOsField(packedPkg.os, "CLI tarball package.json");
   }
   const packedIndexJs = tarByRel.get("dist/index.js")?.data.toString("utf8");
   if (!packedIndexJs || !packedIndexJs.startsWith("#!/usr/bin/env node")) {
@@ -1096,11 +1262,13 @@ export function verifyReleaseArtifactsSync({
     ok: true,
     mode,
     releaseReady: mode === "final",
+    version: cliVersion,
     cliEntries: actualTarRels.length,
     cliSha256: tgzHash,
     cliSriSha512: actualCliSriSha512,
     skillEntries: skillEntries.length,
     skillSha256: zipHash,
+    windowsInstaller: verifiedInstallerMeta,
     checksumCount: sumMap.size,
   };
 }
@@ -1110,7 +1278,8 @@ export async function verifyReleaseArtifacts(options = {}) {
 }
 
 async function main() {
-  let releaseDir = path.join(DEFAULT_REPO_ROOT, ".out", "release", `v${CLI_VERSION}`);
+  const cliVersion = readTargetCliPackageMeta(DEFAULT_REPO_ROOT).version;
+  let releaseDir = path.join(DEFAULT_REPO_ROOT, ".out", "release", `v${cliVersion}`);
   let json = false;
   let mode = "final";
   const argv = process.argv.slice(2);

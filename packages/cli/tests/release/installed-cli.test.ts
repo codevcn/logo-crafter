@@ -16,10 +16,15 @@ import {
   BRAND_KIT_WITH_ZIP_RELATIVE_PATHS,
   FAVICON_RELATIVE_PATHS,
 } from "../../src/storage/directory-publisher.js";
+import { CLI_VERSION, IMPLEMENTED_COMMANDS } from "../../src/schemas/constants.js";
 import { createFlatWhiteLogoPng } from "../fixtures/raster-fixtures.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
+const cliPkgMeta = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "packages", "cli", "package.json"), "utf8"),
+) as { version: string; os?: string[] };
+const cliVersion = cliPkgMeta.version;
 const offlineGuardUrl = pathToFileURL(
   path.join(repoRoot, "packages", "cli", "tests", "helpers", "offline-network-guard.mjs"),
 ).href;
@@ -263,25 +268,15 @@ async function invokeInstalledCliDirect(
 async function invokeInstalledShim(binDir: string, args: string[], cwd: string) {
   const nodeDir = path.dirname(process.execPath);
   const envPath = `${binDir}${path.delimiter}${nodeDir}${path.delimiter}${process.env.PATH ?? ""}`;
-  if (process.platform === "win32") {
-    const cmdBin = path.join(binDir, "logocrafter.cmd");
-    return spawnAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", cmdBin, ...args], {
-      cwd,
-      env: makeCleanChildEnv({
-        PATH: envPath,
-        Path: envPath,
-        NODE_OPTIONS: `--import ${offlineGuardUrl}`,
-      }),
-      windowsHide: true,
-      timeout: 30_000,
-    });
-  }
-  return spawnAsync(path.join(binDir, "logocrafter"), args, {
+  const cmdBin = path.join(binDir, "logocrafter.cmd");
+  return spawnAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", cmdBin, ...args], {
     cwd,
     env: makeCleanChildEnv({
       PATH: envPath,
+      Path: envPath,
       NODE_OPTIONS: `--import ${offlineGuardUrl}`,
     }),
+    windowsHide: true,
     timeout: 30_000,
   });
 }
@@ -293,8 +288,14 @@ afterEach(async () => {
   await new Promise((r) => setTimeout(r, 20));
 });
 
-describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command Offline Runtime", () => {
-  it("INSTALL-GLOBAL-01, INSTALL-LOCAL-01, INSTALL-CLEAN-01, SHIM-WIN-01, SHIM-LINUX-01: verifies isolated global/local npm installs, consumer lockfile npm ci, shims, uninstall & reinstall", async () => {
+describe("Windows-only Clean-Prefix Installations, .cmd Shims & Installed Offline Runtime", () => {
+  it("INSTALL-GLOBAL-01, INSTALL-LOCAL-01, INSTALL-CLEAN-01, SHIM-WIN-01: verifies isolated global/local Windows npm installs, consumer lockfile npm ci, .cmd shims, uninstall & reinstall", async () => {
+    expect(process.platform).toBe("win32");
+    expect(cliVersion).toBe(CLI_VERSION);
+    if (cliVersion !== "0.1.0") {
+      expect(cliPkgMeta.os).toEqual(["win32"]);
+    }
+
     const savedNodePath = process.env.NODE_PATH;
     process.env.NODE_PATH = "/tmp/poisoned-node-path";
     try {
@@ -310,11 +311,12 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
     const cliTarball = await resolveCliTarballForTest(path.join(tmp, "release"));
     const npmCli = resolveNpmCliJs();
     const cacheDir = getSharedNpmCacheDir();
+    const tgzName = `logo-crafter-cli-${cliVersion}.tgz`;
 
     // 1. Isolated local project prefix install + consumer lockfile sanitization + npm ci --offline
     const proj = path.join(tmp, "consumer-proj");
     fs.mkdirSync(proj, { recursive: true });
-    fs.copyFileSync(cliTarball.path, path.join(proj, "logo-crafter-cli-0.1.0.tgz"));
+    fs.copyFileSync(cliTarball.path, path.join(proj, tgzName));
     fs.writeFileSync(
       path.join(proj, "package.json"),
       JSON.stringify(
@@ -323,7 +325,7 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
           version: "1.0.0",
           private: true,
           dependencies: {
-            "@logo-crafter/cli": "file:./logo-crafter-cli-0.1.0.tgz",
+            "@logo-crafter/cli": `file:./${tgzName}`,
           },
         },
         null,
@@ -342,13 +344,23 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
     const lockJson = JSON.parse(fs.readFileSync(lockPath, "utf8"));
     const pkgNode = lockJson.packages?.["node_modules/@logo-crafter/cli"];
     expect(pkgNode).toBeDefined();
-    expect(pkgNode.resolved).toBe("file:logo-crafter-cli-0.1.0.tgz");
+    expect(pkgNode.version).toBe(cliVersion);
+    expect(pkgNode.resolved).toBe(`file:${tgzName}`);
     expect(pkgNode.integrity).toBe(cliTarball.sriSha512);
 
+    const localInstalledPkg = JSON.parse(
+      fs.readFileSync(path.join(proj, "node_modules", "@logo-crafter", "cli", "package.json"), "utf8"),
+    ) as { version: string; os?: string[] };
+    expect(localInstalledPkg.version).toBe(cliVersion);
+    if (cliVersion !== "0.1.0") {
+      expect(localInstalledPkg.os).toEqual(["win32"]);
+    }
+
     const localBinDir = path.join(proj, "node_modules", ".bin");
+    expect(fs.existsSync(path.join(localBinDir, "logocrafter.cmd"))).toBe(true);
     const localShimCheck = await invokeInstalledShim(localBinDir, ["--version", "--json"], proj);
     expect(localShimCheck.status).toBe(0);
-    expect(JSON.parse(localShimCheck.stdout.trim()).data.version).toBe("0.1.0");
+    expect(JSON.parse(localShimCheck.stdout.trim()).data.version).toBe(cliVersion);
 
     // Reinstall cleanly from consumer package-lock.json strictly offline
     fs.rmSync(path.join(proj, "node_modules"), { recursive: true, force: true });
@@ -359,9 +371,9 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
     );
     const afterCiCheck = await invokeInstalledShim(localBinDir, ["--version", "--json"], proj);
     expect(afterCiCheck.status).toBe(0);
-    expect(JSON.parse(afterCiCheck.stdout.trim()).data.version).toBe("0.1.0");
+    expect(JSON.parse(afterCiCheck.stdout.trim()).data.version).toBe(cliVersion);
 
-    // 2. Isolated global prefix install + OS shim checks + uninstall/reinstall
+    // 2. Isolated global prefix install + Windows .cmd shim checks + uninstall/reinstall
     const globalPrefix = path.join(tmp, "global-prefix");
     await execFileAsync(
       process.execPath,
@@ -382,27 +394,24 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
       { cwd: tmp, env: makeCleanChildEnv() },
     );
 
-    const globalBinDir = process.platform === "win32" ? globalPrefix : path.join(globalPrefix, "bin");
-    const globalEntry =
-      process.platform === "win32"
-        ? path.join(globalPrefix, "node_modules", "@logo-crafter", "cli", "dist", "index.js")
-        : path.join(globalPrefix, "lib", "node_modules", "@logo-crafter", "cli", "dist", "index.js");
+    const globalBinDir = globalPrefix;
+    const globalEntry = path.join(globalPrefix, "node_modules", "@logo-crafter", "cli", "dist", "index.js");
 
     expect(fs.existsSync(globalEntry)).toBe(true);
     expect(fs.readFileSync(globalEntry, "utf8").startsWith("#!/usr/bin/env node")).toBe(true);
+    expect(fs.existsSync(path.join(globalBinDir, "logocrafter.cmd"))).toBe(true);
 
-    if (process.platform === "win32") {
-      expect(fs.existsSync(path.join(globalBinDir, "logocrafter.cmd"))).toBe(true);
-      expect(fs.existsSync(path.join(localBinDir, "logocrafter.cmd"))).toBe(true);
-    } else {
-      const binLink = path.join(globalBinDir, "logocrafter");
-      expect(fs.lstatSync(binLink).isSymbolicLink()).toBe(true);
-      expect(() => fs.accessSync(binLink, fs.constants.X_OK)).not.toThrow();
+    const globalInstalledPkg = JSON.parse(
+      fs.readFileSync(path.join(globalPrefix, "node_modules", "@logo-crafter", "cli", "package.json"), "utf8"),
+    ) as { version: string; os?: string[] };
+    expect(globalInstalledPkg.version).toBe(cliVersion);
+    if (cliVersion !== "0.1.0") {
+      expect(globalInstalledPkg.os).toEqual(["win32"]);
     }
 
     const globalShimCheck = await invokeInstalledShim(globalBinDir, ["capabilities", "--json"], tmp);
     expect(globalShimCheck.status).toBe(0);
-    expect(JSON.parse(globalShimCheck.stdout.trim()).data.implementedCommands).toHaveLength(13);
+    expect(JSON.parse(globalShimCheck.stdout.trim()).data.implementedCommands).toEqual([...IMPLEMENTED_COMMANDS]);
 
     // Uninstall & verify global binary vanishes cleanly, then reinstall offline
     await execFileAsync(
@@ -411,6 +420,7 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
       { cwd: tmp, env: makeCleanChildEnv() },
     );
     expect(fs.existsSync(globalEntry)).toBe(false);
+    expect(fs.existsSync(path.join(globalBinDir, "logocrafter.cmd"))).toBe(false);
 
     await execFileAsync(
       process.execPath,
@@ -431,9 +441,10 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
       { cwd: tmp, env: makeCleanChildEnv() },
     );
     expect(fs.existsSync(globalEntry)).toBe(true);
+    expect(fs.existsSync(path.join(globalBinDir, "logocrafter.cmd"))).toBe(true);
   }, 180_000);
 
-  it("RUNTIME-CLI-01, RUNTIME-FONTS-01 & RELEASE-OFFLINE-01: executes all 13 commands, installed Noto Sans PDF/ZIP Brand Kit, and isolated AI dry-runs strictly offline from installed package", async () => {
+  it("RUNTIME-CLI-01, RUNTIME-FONTS-01 & RELEASE-OFFLINE-01: executes all implemented commands, installed Noto Sans PDF/ZIP Brand Kit, and isolated AI dry-runs strictly offline from installed package", async () => {
     const tmp = makeTempDir("lc-runtime-inst-");
     const cliTarball = await resolveCliTarballForTest(path.join(tmp, "release"));
     const proj = path.join(tmp, "proj");
@@ -469,7 +480,7 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
 
     const ver = await invokeInstalledCliDirect(installedEntry, ["--version", "--json"], workDir);
     expect(ver.status).toBe(0);
-    expect(ver.json.data.version).toBe("0.1.0");
+    expect(ver.json.data.version).toBe(cliVersion);
 
     const help = await invokeInstalledCliDirect(installedEntry, ["--help"], workDir);
     expect(help.status).toBe(0);
@@ -477,7 +488,20 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
 
     const caps = await invokeInstalledCliDirect(installedEntry, ["capabilities", "--json"], workDir);
     expect(caps.status).toBe(0);
-    expect(caps.json.data.implementedCommands).toHaveLength(13);
+    expect(caps.json.data.implementedCommands).toEqual([...IMPLEMENTED_COMMANDS]);
+    if ((IMPLEMENTED_COMMANDS as readonly string[]).includes("setup")) {
+      const setupHelp = await invokeInstalledCliDirect(installedEntry, ["setup", "--help", "--json"], workDir);
+      expect(setupHelp.status).toBe(0);
+      expect(setupHelp.json.data.command).toBe("setup");
+
+      const setupBadFlag = await invokeInstalledCliDirect(
+        installedEntry,
+        ["setup", "--api-token", "fake-token-flag-rejected", "--json"],
+        workDir,
+      );
+      expect(setupBadFlag.status).toBe(2);
+      expect(setupBadFlag.json.error.code).toBe("INVALID_INPUT");
+    }
 
     const doc = await invokeInstalledCliDirect(installedEntry, ["doctor", "--json"], workDir);
     expect(doc.status).toBe(0);
@@ -636,11 +660,12 @@ describe("TASK-006 Clean-Prefix Installations, OS Shims & Installed 13-Command O
         reportOut,
         JSON.stringify(
           {
-            platform: process.platform === "win32" ? "windows" : "linux",
+            platform: "windows",
+            version: cliVersion,
             testedCliTarballSha256: cliTarball.sha256,
             testedCliTarballSriSha512: cliTarball.sriSha512,
             fontsOfl11Verified: true,
-            commandsVerifiedCount: 13,
+            commandsVerifiedCount: IMPLEMENTED_COMMANDS.length,
             faviconIcoWidths: parsedFavIco.entries.map((e) => e.width),
             brandKitDefaultFileCount: 22,
             brandKitZipVerified: zipVerified,

@@ -9,6 +9,10 @@ import { createFlatWhiteLogoPng } from "../fixtures/raster-fixtures.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
+const cliPkgMeta = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "packages", "cli", "package.json"), "utf8"),
+) as { version: string; os?: string[] };
+const cliVersion = cliPkgMeta.version;
 const offlineGuardUrl = pathToFileURL(
   path.join(repoRoot, "packages", "cli", "tests", "helpers", "offline-network-guard.mjs"),
 ).href;
@@ -135,8 +139,9 @@ afterEach(async () => {
   await new Promise((r) => setTimeout(r, 20));
 });
 
-describe("TASK-006 Standalone Skill ↔ Installed CLI Interop & Host Matrix", () => {
-  it("INTEROP-01, INTEROP-02 & INTEROP-03: verifies standalone extracted Skill discovers local/global installed CLI via PATH/flags/env, survives uninstall/reinstall, and runs local Brand Kit cleanly", async () => {
+describe("Windows-only Standalone Skill ↔ Installed CLI Interop & Host Matrix", () => {
+  it("INTEROP-01, INTEROP-02 & INTEROP-03: verifies standalone extracted Skill discovers local/global installed CLI via Windows .cmd shims/PATH/flags/env, survives uninstall/reinstall, and runs local Brand Kit cleanly", async () => {
+    expect(process.platform).toBe("win32");
     const tmp = makeTempDir("lc-skill-interop-");
     const rel = await resolveCanonicalReleasePair(path.join(tmp, "release"));
     const extSkillRoot = path.join(tmp, "ext-skill");
@@ -160,12 +165,13 @@ describe("TASK-006 Standalone Skill ↔ Installed CLI Interop & Host Matrix", ()
     );
 
     const localBinDir = path.join(localProj, "node_modules", ".bin");
-    const nodeDir = path.dirname(process.execPath);
+    const emptyBinDir = path.join(tmp, "empty-bin");
+    fs.mkdirSync(emptyBinDir, { recursive: true });
     const localRes = await spawnAsync(process.execPath, [extCheckTool, "--mode", "local", "--json"], {
       cwd: localProj,
       env: makeCleanChildEnv({
-        PATH: `${localBinDir}${path.delimiter}${nodeDir}`,
-        Path: `${localBinDir}${path.delimiter}${nodeDir}`,
+        PATH: localBinDir,
+        Path: localBinDir,
       }),
       timeout: 35_000,
     });
@@ -186,17 +192,15 @@ describe("TASK-006 Standalone Skill ↔ Installed CLI Interop & Host Matrix", ()
       [npmCli, "install", "-g", "--prefix", globalPrefix, "--offline", "--cache", cacheDir, rel.cliTgzPath, "--no-audit", "--no-fund", "--quiet"],
       { cwd: tmp, env: makeCleanChildEnv() },
     );
-    const globalBinDir = process.platform === "win32" ? globalPrefix : path.join(globalPrefix, "bin");
-    const globalEntry =
-      process.platform === "win32"
-        ? path.join(globalPrefix, "node_modules", "@logo-crafter", "cli", "dist", "index.js")
-        : path.join(globalPrefix, "lib", "node_modules", "@logo-crafter", "cli", "dist", "index.js");
+    const globalBinDir = globalPrefix;
+    const globalEntry = path.join(globalPrefix, "node_modules", "@logo-crafter", "cli", "dist", "index.js");
+    expect(fs.existsSync(path.join(globalBinDir, "logocrafter.cmd"))).toBe(true);
 
     const globalRes = await spawnAsync(process.execPath, [extCheckTool, "--mode", "local", "--json"], {
       cwd: tmp,
       env: makeCleanChildEnv({
-        PATH: `${globalBinDir}${path.delimiter}${nodeDir}`,
-        Path: `${globalBinDir}${path.delimiter}${nodeDir}`,
+        PATH: globalBinDir,
+        Path: globalBinDir,
       }),
       timeout: 35_000,
     });
@@ -208,14 +212,14 @@ describe("TASK-006 Standalone Skill ↔ Installed CLI Interop & Host Matrix", ()
     // INTEROP-02: explicit --cli-path, LOGOCRAFTER_CLI_BIN, invalid explicit failure without fallback, empty PATH
     const expRes = await spawnAsync(process.execPath, [extCheckTool, "--cli-path", globalEntry, "--mode", "local", "--json"], {
       cwd: tmp,
-      env: makeCleanChildEnv({ PATH: nodeDir, Path: nodeDir }),
+      env: makeCleanChildEnv({ PATH: emptyBinDir, Path: emptyBinDir }),
     });
     expect(expRes.status).toBe(0);
     expect(JSON.parse(expRes.stdout.trim()).cli.source).toBe("explicit");
 
     const envRes = await spawnAsync(process.execPath, [extCheckTool, "--mode", "local", "--json"], {
       cwd: tmp,
-      env: makeCleanChildEnv({ PATH: nodeDir, Path: nodeDir, LOGOCRAFTER_CLI_BIN: globalEntry }),
+      env: makeCleanChildEnv({ PATH: emptyBinDir, Path: emptyBinDir, LOGOCRAFTER_CLI_BIN: globalEntry }),
     });
     expect(envRes.status).toBe(0);
     expect(JSON.parse(envRes.stdout.trim()).cli.source).toBe("env");
@@ -223,8 +227,8 @@ describe("TASK-006 Standalone Skill ↔ Installed CLI Interop & Host Matrix", ()
     const badExp = await spawnAsync(process.execPath, [extCheckTool, "--cli-path", path.join(tmp, "missing-cli.js"), "--json"], {
       cwd: tmp,
       env: makeCleanChildEnv({
-        PATH: `${globalBinDir}${path.delimiter}${nodeDir}`,
-        Path: `${globalBinDir}${path.delimiter}${nodeDir}`,
+        PATH: globalBinDir,
+        Path: globalBinDir,
       }),
     });
     expect(badExp.status).toBe(3);
@@ -239,8 +243,8 @@ describe("TASK-006 Standalone Skill ↔ Installed CLI Interop & Host Matrix", ()
     const afterUninstall = await spawnAsync(process.execPath, [extCheckTool, "--mode", "local", "--json"], {
       cwd: tmp,
       env: makeCleanChildEnv({
-        PATH: `${globalBinDir}${path.delimiter}${nodeDir}`,
-        Path: `${globalBinDir}${path.delimiter}${nodeDir}`,
+        PATH: globalBinDir,
+        Path: globalBinDir,
       }),
     });
     expect(afterUninstall.status).toBe(3);
@@ -302,6 +306,9 @@ describe("TASK-006 Standalone Skill ↔ Installed CLI Interop & Host Matrix", ()
       const skillMd = fs.readFileSync(path.join(targetSkill, "SKILL.md"), "utf8");
       expect(skillMd).toMatch(/^---\r?\nname:\s*logo-crafter\r?\n/m);
       expect(skillMd).toContain("license: MIT");
+      if (cliVersion !== "0.1.0") {
+        expect(skillMd).toContain(`version: "${cliVersion}"`);
+      }
 
       const helper = await spawnAsync(
         process.execPath,
@@ -322,37 +329,25 @@ describe("TASK-006 Standalone Skill ↔ Installed CLI Interop & Host Matrix", ()
     }
 
     const probeBinary = async (cmdName: string) => {
-      const res = await spawnAsync(process.platform === "win32" ? "where.exe" : "which", [cmdName], {
+      const res = await spawnAsync("where.exe", [cmdName], {
         windowsHide: true,
       });
       if (res.status !== 0) return null;
-      const found = res.stdout.trim().split(/\r?\n/).find(Boolean) ?? null;
-      if (found && process.platform === "linux" && found.startsWith("/mnt/")) {
-        return null;
-      }
-      return found;
+      return res.stdout.trim().split(/\r?\n/).find(Boolean) ?? null;
     };
 
     const codexBin = await probeBinary("codex");
     if (codexBin) {
-      const verRes =
-        process.platform === "win32"
-          ? await spawnAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", "codex", "--version"], {
-              windowsHide: true,
-              timeout: 15_000,
-            })
-          : await spawnAsync(codexBin, ["--version"], {
-              timeout: 15_000,
-            });
+      const verRes = await spawnAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", "codex", "--version"], {
+        windowsHide: true,
+        timeout: 15_000,
+      });
       expect(verRes.status).toBe(0);
       expect(verRes.stdout).toMatch(/codex/i);
-      const helpRes =
-        process.platform === "win32"
-          ? await spawnAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", "codex", "--help"], {
-              windowsHide: true,
-              timeout: 15_000,
-            })
-          : await spawnAsync(codexBin, ["--help"], { timeout: 15_000 });
+      const helpRes = await spawnAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", "codex", "--help"], {
+        windowsHide: true,
+        timeout: 15_000,
+      });
       expect(helpRes.status).toBe(0);
       expect(helpRes.stdout).not.toMatch(/\bskills\s+list\b/i);
     }

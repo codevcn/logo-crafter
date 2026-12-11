@@ -175,6 +175,15 @@ function deriveObligations(name, spdx, optional, viaChain) {
   return { obligations, unresolved };
 }
 
+function readTargetCliVersion(repoRoot) {
+  const pkgPath = path.join(path.resolve(repoRoot), "packages", "cli", "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  if (typeof pkg.version !== "string" || !/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(pkg.version.trim())) {
+    throw new Error(`Invalid CLI version in ${pkgPath}: ${pkg.version}`);
+  }
+  return pkg.version.trim();
+}
+
 export function auditCliDependencies({
   rootPkgJsonPath,
   fontsDir,
@@ -342,6 +351,7 @@ export function auditCliDependencies({
       name: rootPkg.name,
       version: rootPkg.version,
       license: rootPkg.license,
+      os: Array.isArray(rootPkg.os) ? rootPkg.os : null,
     },
     packageCount: packages.length,
     unresolvedCount,
@@ -373,6 +383,11 @@ function parseArgs(argv) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.platformName !== "windows") {
+    throw new Error(
+      `Unsupported target platform '${opts.platformName}': release pipeline targets Windows-only ('windows').`,
+    );
+  }
   const rootPkgJsonPath = opts.consumerDir
     ? path.join(opts.consumerDir, "node_modules", "@logo-crafter", "cli", "package.json")
     : path.join(opts.repoRoot, "packages", "cli", "package.json");
@@ -387,13 +402,18 @@ function main() {
     mode: opts.consumerDir ? "clean-npm-consumer" : "monorepo-prod",
   });
 
+  const pkgPathForVersion = path.join(opts.repoRoot, "packages", "cli", "package.json");
+  const cliVersion = fs.existsSync(pkgPathForVersion)
+    ? readTargetCliVersion(opts.repoRoot)
+    : report.rootPackage.version;
+
   const outFile =
     opts.outFile ??
     path.join(
       opts.repoRoot,
       ".out",
       "release",
-      "v0.1.0",
+      `v${cliVersion}`,
       "licenses",
       `production-dependencies-${opts.platformName}.json`,
     );

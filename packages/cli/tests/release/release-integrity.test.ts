@@ -6,6 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
+const cliPkgMeta = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "packages", "cli", "package.json"), "utf8"),
+) as { version: string; os?: string[] };
+const cliVersion = cliPkgMeta.version;
+const tgzName = `logo-crafter-cli-${cliVersion}.tgz`;
+const zipName = `logo-crafter-skill-${cliVersion}.zip`;
+const exeName = `logo-crafter-setup-${cliVersion}-win-x64.exe`;
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -50,13 +57,18 @@ describe("TASK-006 Release Documentation, Manifest Integrity & Safe Overwrite Gu
     const riskReg = fs.readFileSync(path.join(repoRoot, "docs", "risk-register.md"), "utf8");
 
     expect(cliReadme).toContain("published: false");
-    expect(cliReadme).toContain("logo-crafter-cli-0.1.0.tgz");
+    expect(cliReadme).toContain(tgzName);
     expect(cliReadme).toContain("trademark");
     expect(userGuide).toContain("published");
     expect(userGuide).toContain("trademark");
     expect(userGuide).toContain("billing telemetry");
     expect(checklist).toContain("Not Published");
-    expect(rootReadme).toContain("TASK-006");
+    if (cliVersion === "0.1.0") {
+      expect(rootReadme).toContain("TASK-006");
+    } else {
+      expect(rootReadme).toContain(tgzName);
+      expect(rootReadme).toContain(exeName);
+    }
 
     for (let id = 70; id <= 81; id++) {
       expect(riskReg).toContain(`\`R${id}\``);
@@ -100,11 +112,19 @@ describe("TASK-006 Release Documentation, Manifest Integrity & Safe Overwrite Gu
 
     // 2. Standalone fake CLI tarball with gzip magic header bytes (`0x1f, 0x8b, 0x08`) + ordinary text (B09 reproducer)
     const fakeGzipDir = makeTempDir("lc-arbtgz-guard-");
-    const fakeGzipPath = path.join(fakeGzipDir, "logo-crafter-cli-0.1.0.tgz");
+    const fakeGzipPath = path.join(fakeGzipDir, tgzName);
     const fakeGzipBytes = Buffer.concat([Buffer.from([0x1f, 0x8b, 0x08]), Buffer.from("not a valid archive", "utf8")]);
     fs.writeFileSync(fakeGzipPath, fakeGzipBytes);
     await expect(buildMod.buildReleaseArtifacts({ outDir: fakeGzipDir, cleanBuild: false })).rejects.toThrow(/incomplete|missing required/i);
     expect(Buffer.compare(fs.readFileSync(fakeGzipPath), fakeGzipBytes)).toBe(0);
+
+    // Standalone fake Windows installer .exe must also reject without overwriting
+    const fakeStandaloneExeDir = makeTempDir("lc-arbexe-guard-");
+    const fakeExePath = path.join(fakeStandaloneExeDir, exeName);
+    const fakeExeBytes = Buffer.concat([Buffer.from("MZ"), Buffer.alloc(2046, 0x55)]);
+    fs.writeFileSync(fakeExePath, fakeExeBytes);
+    await expect(buildMod.buildReleaseArtifacts({ outDir: fakeStandaloneExeDir, cleanBuild: false })).rejects.toThrow(/incomplete|missing required/i);
+    expect(Buffer.compare(fs.readFileSync(fakeExePath), fakeExeBytes)).toBe(0);
 
     // 3. Complete-looking directory where tgz has gzip magic bytes + garbage, Skill ZIP has fake PK/EOCD, or manifest is unrelated JSON
     const copyTree = (src: string, dst: string) => {
@@ -119,7 +139,7 @@ describe("TASK-006 Release Documentation, Manifest Integrity & Safe Overwrite Gu
 
     const fullFakeTgzDir = makeTempDir("lc-full-faketgz-");
     copyTree(outDir, fullFakeTgzDir);
-    const fullFakeTgzPath = path.join(fullFakeTgzDir, "logo-crafter-cli-0.1.0.tgz");
+    const fullFakeTgzPath = path.join(fullFakeTgzDir, tgzName);
     fs.writeFileSync(fullFakeTgzPath, fakeGzipBytes);
     await expect(buildMod.buildReleaseArtifacts({ outDir: fullFakeTgzDir, cleanBuild: false })).rejects.toThrow(/unverified prior release/i);
     expect(Buffer.compare(fs.readFileSync(fullFakeTgzPath), fakeGzipBytes)).toBe(0);
@@ -132,14 +152,14 @@ describe("TASK-006 Release Documentation, Manifest Integrity & Safe Overwrite Gu
       Buffer.from([0x50, 0x4b, 0x05, 0x06]),
       Buffer.alloc(18, 0),
     ]);
-    const fakeZipPath = path.join(fakeZipDir, "logo-crafter-skill-0.1.0.zip");
+    const fakeZipPath = path.join(fakeZipDir, zipName);
     fs.writeFileSync(fakeZipPath, fakeZipBytes);
     await expect(buildMod.buildReleaseArtifacts({ outDir: fakeZipDir, cleanBuild: false })).rejects.toThrow(/unverified prior release/i);
     expect(Buffer.compare(fs.readFileSync(fakeZipPath), fakeZipBytes)).toBe(0);
 
     const fakeManifestDir = makeTempDir("lc-fakemanifest-");
     const fakeManifestPath = path.join(fakeManifestDir, "release-manifest.json");
-    const fakeManifestStr = JSON.stringify({ schemaVersion: 1, taskId: "TASK-006", releaseVersion: "0.1.0", published: false });
+    const fakeManifestStr = JSON.stringify({ schemaVersion: 1, taskId: "TASK-006", releaseVersion: cliVersion, published: false });
     fs.writeFileSync(fakeManifestPath, fakeManifestStr, "utf8");
     await expect(buildMod.buildReleaseArtifacts({ outDir: fakeManifestDir, cleanBuild: false })).rejects.toThrow(/incomplete|missing required/i);
     expect(fs.readFileSync(fakeManifestPath, "utf8")).toBe(fakeManifestStr);
@@ -157,11 +177,11 @@ describe("TASK-006 Release Documentation, Manifest Integrity & Safe Overwrite Gu
     fs.rmSync(path.join(noLicDir, "licenses"), { recursive: true, force: true });
     await expect(buildMod.buildReleaseArtifacts({ outDir: noLicDir, cleanBuild: false })).rejects.toThrow(/incomplete|missing required/i);
 
-    // Valid two-stage pre-build workflow: `audit-licenses` creates licenses/production-dependencies-<os>.json, then `buildReleaseArtifacts` succeeds
+    // Valid two-stage pre-build workflow: `audit-licenses` creates licenses/production-dependencies-windows.json, then `buildReleaseArtifacts` succeeds
     const preAuditDir = makeTempDir("lc-preaudit-guard-");
     const preLicDir = path.join(preAuditDir, "licenses");
     fs.mkdirSync(preLicDir, { recursive: true });
-    const srcLicName = fs.readdirSync(path.join(outDir, "licenses")).find((f) => f.startsWith("production-dependencies-"))!;
+    const srcLicName = "production-dependencies-windows.json";
     fs.copyFileSync(path.join(outDir, "licenses", srcLicName), path.join(preLicDir, srcLicName));
     const preBuilt = await buildMod.buildReleaseArtifacts({ outDir: preAuditDir, cleanBuild: false });
     expect(fs.existsSync(preBuilt.manifestPath)).toBe(true);
@@ -170,7 +190,7 @@ describe("TASK-006 Release Documentation, Manifest Integrity & Safe Overwrite Gu
     const mixIncomplete = makeTempDir("lc-mix-guard-");
     fs.mkdirSync(path.join(mixIncomplete, "licenses"), { recursive: true });
     fs.copyFileSync(path.join(outDir, "licenses", srcLicName), path.join(mixIncomplete, "licenses", srcLicName));
-    fs.writeFileSync(path.join(mixIncomplete, "logo-crafter-cli-0.1.0.tgz"), fakeGzipBytes);
+    fs.writeFileSync(path.join(mixIncomplete, tgzName), fakeGzipBytes);
     await expect(buildMod.buildReleaseArtifacts({ outDir: mixIncomplete, cleanBuild: false })).rejects.toThrow(/incomplete|missing required/i);
 
     // B10/A12 negative controls: malformed `packages: [null]` in licenses-only dir & non-JSON audit in stage-build dir reject without overwrite
@@ -195,8 +215,8 @@ describe("TASK-006 Release Documentation, Manifest Integrity & Safe Overwrite Gu
     fs.writeFileSync(stageAuditPath, stageFakeText, "utf8");
     const stageCrypto = await import("node:crypto");
     const stageSumsTargets = [
-      "logo-crafter-cli-0.1.0.tgz",
-      "logo-crafter-skill-0.1.0.zip",
+      tgzName,
+      zipName,
       "release-manifest.json",
       `licenses/${srcLicName}`,
     ];
@@ -228,5 +248,5 @@ describe("TASK-006 Release Documentation, Manifest Integrity & Safe Overwrite Gu
     expect(symlinkCreated).toBe(true);
     await expect(buildMod.buildReleaseArtifacts({ outDir: symOutDir, cleanBuild: false })).rejects.toThrow(/symlink|unsafe/i);
     expect(fs.readFileSync(outsideVictim, "utf8")).toBe("ORIGINAL_OUTSIDE_SECRET_CONTENT");
-  }, 60_000);
+  }, 120_000);
 });

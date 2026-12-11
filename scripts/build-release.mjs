@@ -10,40 +10,21 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { auditCliDependencies } from "./audit-licenses.mjs";
 import {
+  EXPECTED_BASELINE_DIGESTS,
+  RECOGNIZED_LICENSE_FILES,
   RELEASE_LIMITS,
+  getReleaseArtifactNames,
+  readTargetCliPackageMeta,
   verifyConsumerLockfileRecord,
   verifyDependencyInventoryRecord,
   verifyReleaseArtifactsSync,
+  verifyWindowsInstallerFile,
 } from "./verify-release.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, "..");
 
-const CLI_VERSION = "0.1.0";
 const FIXED_BUILD_DATE = new Date("2026-12-10T00:00:00.000Z");
-
-const IMMUTABLE_BASELINES = Object.freeze({
-  "pnpm-lock.yaml": {
-    bytes: 57018,
-    sha256: "0e27055df5479c9f38a5a525e6067b090a8933fa852593006d1c5089a731ef8f",
-  },
-  "poc/.out/cloudflare/cloudflare-ledger.json": {
-    bytes: 1444,
-    sha256: "2ba7204494874ab2383cf3e5d17b9b484881ac133571634a455f83d9b0729d82",
-  },
-  "packages/cli/.live-out/live-e2e-report.json": {
-    bytes: 3274,
-    sha256: "2758295aa681a0c8f69a7195f02fe28461330de02511904819146a3462945f85",
-  },
-  "packages/cli/.live-out/live02-icon-1024.png": {
-    bytes: 277287,
-    sha256: "0b16349a94430e5d182ff438007852287107b41f9f8713f63a25a2747c8f0580",
-  },
-  "packages/cli/.live-out/live05-edit-single.png": {
-    bytes: 263400,
-    sha256: "a3e72a5d7f027ae31e7f619522c9d47002b67edeb1c8256d6fe30407da03d4e4",
-  },
-});
 
 const EXPECTED_SKILL_CORE_FILES = Object.freeze([
   "SKILL.md",
@@ -58,22 +39,17 @@ const EXPECTED_SKILL_CORE_FILES = Object.freeze([
   "scripts/check-tool.mjs",
 ]);
 
-const RECOGNIZED_OUT_TOP_ENTRIES = new Set([
-  `logo-crafter-cli-${CLI_VERSION}.tgz`,
-  `logo-crafter-skill-${CLI_VERSION}.zip`,
-  "SHA256SUMS.txt",
-  "release-manifest.json",
-  "licenses",
-]);
-
-const RECOGNIZED_LICENSE_FILES = new Set([
-  "production-dependencies-windows.json",
-  "production-dependencies-linux.json",
-  "consumer-dependencies-windows.json",
-  "consumer-dependencies-linux.json",
-  "consumer-package-lock-windows.json",
-  "consumer-package-lock-linux.json",
-]);
+function getRecognizedOutTopEntries(cliVersion) {
+  const { tgzName, zipName, installerExeName } = getReleaseArtifactNames(cliVersion);
+  return new Set([
+    tgzName,
+    zipName,
+    installerExeName,
+    "SHA256SUMS.txt",
+    "release-manifest.json",
+    "licenses",
+  ]);
+}
 
 function sha256Buffer(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
@@ -120,8 +96,12 @@ function assertNoAncestorSymlinksInsideRepo(targetDir, repoRoot) {
 export function verifySafeOutputDir(
   outDir,
   repoRoot = DEFAULT_REPO_ROOT,
-  { allowPendingLicensesForFinalize = false } = {},
+  { cliVersion, allowPendingLicensesForFinalize = false, allowPendingInstaller = false } = {},
 ) {
+  const targetVersion = cliVersion ?? readTargetCliPackageMeta(repoRoot).version;
+  const { tgzName, zipName } = getReleaseArtifactNames(targetVersion);
+  const recognizedTop = getRecognizedOutTopEntries(targetVersion);
+
   assertNoAncestorSymlinksInsideRepo(outDir, repoRoot);
   if (!fs.existsSync(outDir)) return;
   const st = fs.lstatSync(outDir);
@@ -145,7 +125,7 @@ export function verifySafeOutputDir(
     if (entrySt.isSymbolicLink()) {
       throw new Error(`Refusing symlink entry in release output dir: ${entry.name}`);
     }
-    if (!RECOGNIZED_OUT_TOP_ENTRIES.has(entry.name)) {
+    if (!recognizedTop.has(entry.name)) {
       throw new Error(`Refusing overwrite of unrecognized entry in release output dir: ${entry.name}`);
     }
     if (entry.name === "licenses") {
@@ -165,8 +145,8 @@ export function verifySafeOutputDir(
   }
 
   const requiredPriorCore = [
-    `logo-crafter-cli-${CLI_VERSION}.tgz`,
-    `logo-crafter-skill-${CLI_VERSION}.zip`,
+    tgzName,
+    zipName,
     "release-manifest.json",
     "SHA256SUMS.txt",
     "licenses",
@@ -174,7 +154,7 @@ export function verifySafeOutputDir(
   const presentNames = new Set(topEntries.map((e) => e.name));
 
   // Permit valid intermediate platform-audit subset (`licenses/` ONLY, produced by `pnpm release:licenses` before `release:build`)
-  if (!allowPendingLicensesForFinalize && topEntries.length === 1 && presentNames.has("licenses")) {
+  if (!allowPendingLicensesForFinalize && !allowPendingInstaller && topEntries.length === 1 && presentNames.has("licenses")) {
     const licDir = path.join(outDir, "licenses");
     const licEntries = fs.readdirSync(licDir, { withFileTypes: true });
     if (licEntries.length === 0) return;
@@ -192,11 +172,10 @@ export function verifySafeOutputDir(
         throw new Error(`Refusing overwrite of corrupt JSON in licenses/${lEntry.name}`);
       }
       if (lEntry.name.startsWith("consumer-package-lock-")) {
-        verifyConsumerLockfileRecord(parsed, null, `licenses/${lEntry.name}`);
+        verifyConsumerLockfileRecord(parsed, null, `licenses/${lEntry.name}`, targetVersion);
       } else {
-        const plat = lEntry.name.includes("-windows.") ? "windows" : "linux";
         const auditMode = lEntry.name.startsWith("production-") ? "monorepo-prod" : "clean-npm-consumer";
-        verifyDependencyInventoryRecord(parsed, plat, auditMode, `licenses/${lEntry.name}`);
+        verifyDependencyInventoryRecord(parsed, "windows", auditMode, `licenses/${lEntry.name}`, targetVersion);
         if (auditMode === "monorepo-prod") hasProdAudit = true;
       }
     }
@@ -240,6 +219,7 @@ export function verifySafeOutputDir(
       mode: priorMode,
       requireExactDiskCoverage: true,
       allowPendingLicensesInDir: allowPendingLicensesForFinalize,
+      allowPendingInstaller,
     });
   } catch (err) {
     throw new Error(
@@ -289,10 +269,18 @@ function copyTreeNormalized(srcDir, dstDir) {
 
 function checkImmutableBaselines(repoRoot) {
   const records = {};
-  for (const [rel, expected] of Object.entries(IMMUTABLE_BASELINES)) {
+  for (const [rel, expected] of Object.entries(EXPECTED_BASELINE_DIGESTS)) {
     const full = path.join(repoRoot, ...rel.split("/"));
     if (!fs.existsSync(full)) {
+      if (expected.optionalIfAbsent) {
+        records[rel] = { bytes: null, sha256: null, present: false, matches: null };
+        continue;
+      }
       throw new Error(`Missing immutable baseline file: ${rel}`);
+    }
+    const st = fs.lstatSync(full);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`Unsafe symlink or non-regular baseline file: ${rel}`);
     }
     const buf = fs.readFileSync(full);
     const sha256 = sha256Buffer(buf);
@@ -301,30 +289,35 @@ function checkImmutableBaselines(repoRoot) {
         `Immutable baseline mismatch for ${rel}: got ${buf.length}B/${sha256}, expected ${expected.bytes}B/${expected.sha256}`,
       );
     }
-    records[rel] = { bytes: buf.length, sha256, matches: true };
+    records[rel] = { bytes: buf.length, sha256, present: true, matches: true };
   }
   return records;
 }
 
 export async function buildReleaseArtifacts({
   repoRoot = DEFAULT_REPO_ROOT,
-  outDir = path.join(DEFAULT_REPO_ROOT, ".out", "release", `v${CLI_VERSION}`),
+  outDir,
   cleanBuild = true,
   platformName = process.platform === "win32" ? "windows" : "linux",
 } = {}) {
+  if (platformName !== "windows") {
+    throw new Error(`Unsupported release platform '${platformName}': v0.2.0 pipeline is Windows-only ('windows').`);
+  }
   const resolvedRoot = path.resolve(repoRoot);
-  const resolvedOutDir = path.resolve(outDir);
-  verifySafeOutputDir(resolvedOutDir, resolvedRoot);
+  const cliMeta = readTargetCliPackageMeta(resolvedRoot);
+  const cliVersion = cliMeta.version;
+  const { tgzName, zipName, installerExeName } = getReleaseArtifactNames(cliVersion);
+  const resolvedOutDir = path.resolve(
+    outDir ?? path.join(resolvedRoot, ".out", "release", `v${cliVersion}`),
+  );
+  verifySafeOutputDir(resolvedOutDir, resolvedRoot, { cliVersion });
 
   // Run all preflight validations (baselines + legal + dependencies) BEFORE modifying resolvedOutDir
   const baselines = checkImmutableBaselines(resolvedRoot);
 
   const cliDir = path.join(resolvedRoot, "packages", "cli");
   const cliDistDir = path.join(cliDir, "dist");
-  const cliPkgJson = JSON.parse(fs.readFileSync(path.join(cliDir, "package.json"), "utf8"));
-  if (cliPkgJson.name !== "@logo-crafter/cli" || cliPkgJson.version !== CLI_VERSION) {
-    throw new Error(`Unexpected CLI package metadata: ${cliPkgJson.name}@${cliPkgJson.version}`);
-  }
+  const cliPkgJson = cliMeta.raw;
 
   // Ensure root LICENSE & packages/cli/LICENSE + THIRD-PARTY-NOTICES.md are present & synced
   for (const required of [
@@ -391,7 +384,6 @@ export async function buildReleaseArtifacts({
   }
 
   // Stage packed CLI tarball & Skill archive in isolated temp before committing to resolvedOutDir
-  const tgzName = `logo-crafter-cli-${CLI_VERSION}.tgz`;
   const tgzOutPath = path.join(resolvedOutDir, tgzName);
   const tmpPackStage = fs.mkdtempSync(path.join(os.tmpdir(), "lc-cli-pack-"));
   let cliEntries = [];
@@ -473,7 +465,6 @@ export async function buildReleaseArtifacts({
     });
   }
 
-  const zipName = `logo-crafter-skill-${CLI_VERSION}.zip`;
   const zipOutPath = path.join(resolvedOutDir, zipName);
   const zipBuf = await zip.generateAsync({
     type: "nodebuffer",
@@ -494,10 +485,16 @@ export async function buildReleaseArtifacts({
   }
 
   // Re-verify output directory boundary right before writing staged artifacts
-  verifySafeOutputDir(resolvedOutDir, resolvedRoot);
+  verifySafeOutputDir(resolvedOutDir, resolvedRoot, { cliVersion });
   fs.mkdirSync(resolvedOutDir, { recursive: true });
   const licOutDir = path.join(resolvedOutDir, "licenses");
   fs.mkdirSync(licOutDir, { recursive: true });
+
+  // Remove any stale prior installer executable so a fresh installer build matches the new tarball
+  const priorExePath = path.join(resolvedOutDir, installerExeName);
+  if (fs.existsSync(priorExePath)) {
+    fs.rmSync(priorExePath, { force: true });
+  }
 
   fs.writeFileSync(tgzOutPath, tgzBuf);
   fs.writeFileSync(zipOutPath, zipBuf);
@@ -518,7 +515,7 @@ export async function buildReleaseArtifacts({
   // 7. Release Manifest (`stage: "build-stage"`, `published: false`, zero self-hash circularity)
   const manifest = {
     schemaVersion: 1,
-    releaseVersion: CLI_VERSION,
+    releaseVersion: cliVersion,
     taskId: "TASK-006",
     stage: "build-stage",
     published: false,
@@ -552,10 +549,10 @@ export async function buildReleaseArtifacts({
       },
     },
     dependencyAudit: {
+      targetPlatform: "windows",
       windowsInventoryPath: "licenses/production-dependencies-windows.json",
-      linuxInventoryPath: "licenses/production-dependencies-linux.json",
+      windowsConsumerInventoryPath: "licenses/consumer-dependencies-windows.json",
       windowsConsumerLockPath: "licenses/consumer-package-lock-windows.json",
-      linuxConsumerLockPath: "licenses/consumer-package-lock-linux.json",
       activePlatformInventory: {
         path: licReportFile,
         packageCount: licReport.packageCount,
@@ -574,9 +571,10 @@ export async function buildReleaseArtifacts({
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
   // 8. Final SHA256SUMS.txt computed strictly over final output files
-  writeSha256Sums(resolvedOutDir);
+  writeSha256Sums(resolvedOutDir, cliVersion);
 
   return {
+    version: cliVersion,
     outDir: resolvedOutDir,
     cliTarball: { path: tgzOutPath, bytes: tgzBuf.length, sha256: tgzHash, entryCount: cliEntries.length },
     skillArchive: { path: zipOutPath, bytes: zipBuf.length, sha256: zipHash, entryCount: skillEntries.length },
@@ -584,10 +582,9 @@ export async function buildReleaseArtifacts({
   };
 }
 
-function writeSha256Sums(resolvedOutDir) {
+function writeSha256Sums(resolvedOutDir, cliVersion) {
   const licOutDir = path.join(resolvedOutDir, "licenses");
-  const tgzName = `logo-crafter-cli-${CLI_VERSION}.tgz`;
-  const zipName = `logo-crafter-skill-${CLI_VERSION}.zip`;
+  const { tgzName, zipName, installerExeName } = getReleaseArtifactNames(cliVersion);
   const licFiles = fs.existsSync(licOutDir)
     ? fs
         .readdirSync(licOutDir)
@@ -595,7 +592,11 @@ function writeSha256Sums(resolvedOutDir) {
         .sort((a, b) => a.localeCompare(b))
         .map((f) => `licenses/${f}`)
     : [];
-  const sumTargets = [tgzName, zipName, "release-manifest.json", ...licFiles];
+  const sumTargets = [tgzName, zipName];
+  if (fs.existsSync(path.join(resolvedOutDir, installerExeName))) {
+    sumTargets.push(installerExeName);
+  }
+  sumTargets.push("release-manifest.json", ...licFiles);
   const sumLines = sumTargets.map((rel) => {
     const buf = fs.readFileSync(path.join(resolvedOutDir, ...rel.split("/")));
     return `${sha256Buffer(buf)}  ${rel}`;
@@ -604,18 +605,54 @@ function writeSha256Sums(resolvedOutDir) {
   return sumTargets.length;
 }
 
+export function syncInstallerArtifact({
+  repoRoot = DEFAULT_REPO_ROOT,
+  releaseDir,
+} = {}) {
+  const resolvedRoot = path.resolve(repoRoot);
+  const cliVersion = readTargetCliPackageMeta(resolvedRoot).version;
+  const { installerExeName } = getReleaseArtifactNames(cliVersion);
+  const resolvedOutDir = path.resolve(
+    releaseDir ?? path.join(resolvedRoot, ".out", "release", `v${cliVersion}`),
+  );
+  verifySafeOutputDir(resolvedOutDir, resolvedRoot, { cliVersion, allowPendingInstaller: true });
+
+  const releaseReal = fs.realpathSync(resolvedOutDir);
+  const exePath = path.join(resolvedOutDir, installerExeName);
+  const installerMeta = verifyWindowsInstallerFile(exePath, installerExeName, releaseReal);
+
+  const manifestPath = path.join(resolvedOutDir, "release-manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  if (manifest.stage !== "build-stage") {
+    throw new Error(`--sync-installer requires build-stage manifest; got ${manifest.stage}`);
+  }
+  manifest.artifacts.windowsInstaller = installerMeta;
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  const checksumCount = writeSha256Sums(resolvedOutDir, cliVersion);
+  return { manifestPath, checksumCount, windowsInstaller: installerMeta };
+}
+
 export function finalizeReleaseManifest({
   repoRoot = DEFAULT_REPO_ROOT,
-  releaseDir = path.join(DEFAULT_REPO_ROOT, ".out", "release", `v${CLI_VERSION}`),
+  releaseDir,
   outcomes,
 } = {}) {
   const resolvedRoot = path.resolve(repoRoot);
-  const resolvedOutDir = path.resolve(releaseDir);
-  verifySafeOutputDir(resolvedOutDir, resolvedRoot, { allowPendingLicensesForFinalize: true });
+  const cliVersion = readTargetCliPackageMeta(resolvedRoot).version;
+  const { tgzName, zipName, installerExeName } = getReleaseArtifactNames(cliVersion);
+  const resolvedOutDir = path.resolve(
+    releaseDir ?? path.join(resolvedRoot, ".out", "release", `v${cliVersion}`),
+  );
+  verifySafeOutputDir(resolvedOutDir, resolvedRoot, {
+    cliVersion,
+    allowPendingLicensesForFinalize: true,
+    allowPendingInstaller: true,
+  });
 
   const manifestPath = path.join(resolvedOutDir, "release-manifest.json");
-  const tgzPath = path.join(resolvedOutDir, `logo-crafter-cli-${CLI_VERSION}.tgz`);
-  const zipPath = path.join(resolvedOutDir, `logo-crafter-skill-${CLI_VERSION}.zip`);
+  const tgzPath = path.join(resolvedOutDir, tgzName);
+  const zipPath = path.join(resolvedOutDir, zipName);
+  const exePath = path.join(resolvedOutDir, installerExeName);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const tgzBuf = fs.readFileSync(tgzPath);
   const zipBuf = fs.readFileSync(zipPath);
@@ -633,7 +670,21 @@ export function finalizeReleaseManifest({
     .sort((a, b) => a.localeCompare(b));
   const expectedLics = [...RECOGNIZED_LICENSE_FILES].sort((a, b) => a.localeCompare(b));
   if (JSON.stringify(actualLics) !== JSON.stringify(expectedLics)) {
-    throw new Error(`Finalize requires all 6 license artifacts; got [${actualLics.join(", ")}]`);
+    throw new Error(`Finalize requires all 3 Windows license artifacts; got [${actualLics.join(", ")}]`);
+  }
+
+  let windowsInstaller = null;
+  if (fs.existsSync(exePath)) {
+    windowsInstaller = verifyWindowsInstallerFile(exePath, installerExeName, fs.realpathSync(resolvedOutDir));
+    if (outcomes.windowsInstallerSha256 !== undefined && outcomes.windowsInstallerSha256 !== windowsInstaller.sha256) {
+      throw new Error("Finalize outcomes.windowsInstallerSha256 does not match actual installer executable");
+    }
+    manifest.artifacts.windowsInstaller = windowsInstaller;
+  } else {
+    if (outcomes.windowsInstallerSha256 !== undefined) {
+      throw new Error("Finalize outcomes.windowsInstallerSha256 provided, but installer executable is missing on disk");
+    }
+    delete manifest.artifacts.windowsInstaller;
   }
 
   manifest.stage = "final-candidate";
@@ -641,18 +692,21 @@ export function finalizeReleaseManifest({
   manifest.immutableBaselines = checkImmutableBaselines(resolvedRoot);
   manifest.verificationOutcomes = outcomes;
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-  const sumCount = writeSha256Sums(resolvedOutDir);
-  return { manifestPath, checksumCount: sumCount, tgzSha, zipSha };
+  const sumCount = writeSha256Sums(resolvedOutDir, cliVersion);
+  return { manifestPath, checksumCount: sumCount, tgzSha, zipSha, windowsInstaller };
 }
 
 async function main() {
-  let outDir = path.join(DEFAULT_REPO_ROOT, ".out", "release", `v${CLI_VERSION}`);
+  const cliVersion = readTargetCliPackageMeta(DEFAULT_REPO_ROOT).version;
+  let outDir = path.join(DEFAULT_REPO_ROOT, ".out", "release", `v${cliVersion}`);
   let json = false;
   let finalizeOutcomesPath = null;
+  let syncInstaller = false;
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--out-dir") outDir = path.resolve(argv[++i]);
     else if (argv[i] === "--finalize") finalizeOutcomesPath = path.resolve(argv[++i]);
+    else if (argv[i] === "--sync-installer") syncInstaller = true;
     else if (argv[i] === "--json") json = true;
     else throw new Error(`Unknown argument: ${argv[i]}`);
   }
@@ -666,11 +720,21 @@ async function main() {
     }
     return;
   }
+  if (syncInstaller) {
+    const synced = syncInstallerArtifact({ releaseDir: outDir });
+    if (json) {
+      process.stdout.write(JSON.stringify({ ok: true, syncedInstaller: true, ...synced }) + "\n");
+    } else {
+      console.log("Synced Windows installer:", JSON.stringify(synced));
+    }
+    return;
+  }
   const result = await buildReleaseArtifacts({ outDir });
   if (json) {
     process.stdout.write(
       JSON.stringify({
         ok: true,
+        version: result.version,
         cliTarball: {
           bytes: result.cliTarball.bytes,
           sha256: result.cliTarball.sha256,

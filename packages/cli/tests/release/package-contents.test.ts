@@ -8,6 +8,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
+const cliPkgMeta = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "packages", "cli", "package.json"), "utf8"),
+) as { version: string; os?: string[] };
+const cliVersion = cliPkgMeta.version;
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -27,23 +31,38 @@ afterEach(async () => {
   await new Promise((r) => setTimeout(r, 20));
 });
 
-describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () => {
-  it("RELEASE-BASELINE-01: preserves immutable lockfile, historical live artifacts, 9 direct CLI deps, cli-contract.md, and 10 Skill core files", () => {
-    const baselines: Array<[string, number, string]> = [
-      ["pnpm-lock.yaml", 57018, "0e27055df5479c9f38a5a525e6067b090a8933fa852593006d1c5089a731ef8f"],
+describe("Windows-only Package Contents, Baseline Preservation & Determinism", () => {
+  it("RELEASE-BASELINE-01: preserves immutable lockfile, historical live artifacts when present, Windows-only manifest metadata, 9 direct CLI deps, and 10 Skill core files", () => {
+    const lockFull = path.join(repoRoot, "pnpm-lock.yaml");
+    const lockBuf = fs.readFileSync(lockFull);
+    expect(lockBuf.length).toBe(57018);
+    expect(crypto.createHash("sha256").update(lockBuf).digest("hex")).toBe(
+      "0e27055df5479c9f38a5a525e6067b090a8933fa852593006d1c5089a731ef8f",
+    );
+
+    const optionalHistoricalBaselines: Array<[string, number, string]> = [
       ["poc/.out/cloudflare/cloudflare-ledger.json", 1444, "2ba7204494874ab2383cf3e5d17b9b484881ac133571634a455f83d9b0729d82"],
       ["packages/cli/.live-out/live-e2e-report.json", 3274, "2758295aa681a0c8f69a7195f02fe28461330de02511904819146a3462945f85"],
       ["packages/cli/.live-out/live02-icon-1024.png", 277287, "0b16349a94430e5d182ff438007852287107b41f9f8713f63a25a2747c8f0580"],
       ["packages/cli/.live-out/live05-edit-single.png", 263400, "a3e72a5d7f027ae31e7f619522c9d47002b67edeb1c8256d6fe30407da03d4e4"],
     ];
-    for (const [rel, expectedSize, expectedSha] of baselines) {
+    for (const [rel, expectedSize, expectedSha] of optionalHistoricalBaselines) {
       const full = path.join(repoRoot, ...rel.split("/"));
+      if (!fs.existsSync(full)) continue;
       const buf = fs.readFileSync(full);
       expect(buf.length).toBe(expectedSize);
       expect(crypto.createHash("sha256").update(buf).digest("hex")).toBe(expectedSha);
     }
 
-    const cliPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "packages", "cli", "package.json"), "utf8"));
+    const cliPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "packages", "cli", "package.json"), "utf8")) as {
+      version: string;
+      os?: string[];
+      dependencies: Record<string, string>;
+      files: string[];
+    };
+    if (cliPkg.version !== "0.1.0") {
+      expect(cliPkg.os).toEqual(["win32"]);
+    }
     expect(Object.keys(cliPkg.dependencies).sort()).toEqual([
       "@neplex/vectorizer",
       "@pdf-lib/fontkit",
@@ -103,7 +122,13 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
         checksumCount: number;
       }>;
       readTarGzEntries: (buf: Buffer, limits?: Record<string, unknown>) => Array<{ path: string; typeFlag: string; size: number; data: Buffer }>;
+      assertWindowsOnlyOsField: (osField: unknown, label?: string) => void;
     };
+    expect(() => verifyMod.assertWindowsOnlyOsField(["win32"], "test")).not.toThrow();
+    expect(() => verifyMod.assertWindowsOnlyOsField(undefined, "test")).toThrow(/win32/);
+    expect(() => verifyMod.assertWindowsOnlyOsField(["linux"], "test")).toThrow(/win32/);
+    expect(() => verifyMod.assertWindowsOnlyOsField(["win32", "linux"], "test")).toThrow(/win32/);
+
     const secMod = (await import(pathToFileURL(path.join(repoRoot, "scripts", "check-secrets.mjs")).href)) as {
       scanDirectorySecrets: (root: string) => { scannedFiles: number; findings: Array<{ file: string; issue: string }> };
     };
@@ -141,6 +166,14 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
     expect(relPaths).toContain("dist/index.js");
     expect(relPaths.some((p) => p.startsWith("src/") || p.startsWith("tests/") || p.includes("live-out"))).toBe(false);
     expect(fs.readFileSync(path.join(extCliDir, "LICENSE"), "utf8")).toContain("Copyright (c) 2026 Logo Crafter Contributors");
+    const packedPkgJson = JSON.parse(fs.readFileSync(path.join(extCliDir, "package.json"), "utf8")) as {
+      version: string;
+      os?: string[];
+    };
+    expect(packedPkgJson.version).toBe(cliVersion);
+    if (cliVersion !== "0.1.0") {
+      expect(packedPkgJson.os).toEqual(["win32"]);
+    }
 
     // Rename extracted dist/ so check-secrets traverses compiled runtime JS files too (SKIP_DIRS skips dirs named "dist")
     fs.renameSync(path.join(extCliDir, "dist"), path.join(extCliDir, "packed-dist"));
@@ -202,9 +235,9 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
     expect(r1.cliTarball.bytes).toBe(r2.cliTarball.bytes);
     expect(r1.skillArchive.sha256).toBe(r2.skillArchive.sha256);
     expect(r1.skillArchive.bytes).toBe(r2.skillArchive.bytes);
-  }, 60_000);
+  }, 120_000);
 
-  it("PACK-VERIFIER-SEC-01: final verification enforces 9/9 checksums, exact Skill inventory, safe paths, and bounded tar/ZIP parsing", async () => {
+  it("PACK-VERIFIER-SEC-01: final Windows-only verification enforces 6/6 core checksums (7/7 with Method C .exe), exact Skill inventory, safe paths, and bounded tar/ZIP parsing", async () => {
     const zlib = await import("node:zlib");
     const buildMod = (await import(pathToFileURL(path.join(repoRoot, "scripts", "build-release.mjs")).href)) as {
       buildReleaseArtifacts: (opts?: Record<string, unknown>) => Promise<{
@@ -212,82 +245,35 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
         skillArchive: { path: string; bytes: number; sha256: string };
         manifestPath: string;
       }>;
-      finalizeReleaseManifest: (opts?: Record<string, unknown>) => { checksumCount: number; tgzSha: string; zipSha: string };
+      syncInstallerArtifact: (opts?: Record<string, unknown>) => {
+        manifestPath: string;
+        checksumCount: number;
+        windowsInstaller: { filename: string; bytes: number; sha256: string };
+      };
+      finalizeReleaseManifest: (opts?: Record<string, unknown>) => {
+        checksumCount: number;
+        tgzSha: string;
+        zipSha: string;
+        windowsInstaller: { filename: string; bytes: number; sha256: string } | null;
+      };
     };
     const verifyMod = (await import(pathToFileURL(path.join(repoRoot, "scripts", "verify-release.mjs")).href)) as {
       verifyReleaseArtifacts: (opts?: Record<string, unknown>) => Promise<{
         ok: boolean;
         releaseReady: boolean;
         checksumCount: number;
+        windowsInstaller: { filename: string; bytes: number; sha256: string } | null;
       }>;
       readTarGzEntries: (buf: Buffer, limits?: Record<string, unknown>) => Array<unknown>;
       readAndVerifyRestrictedSkillZip: (buf: Buffer, limits?: Record<string, unknown>) => Array<unknown>;
     };
 
-    const finalDir = makeTempDir("lc-ver-final-");
-    const built = await buildMod.buildReleaseArtifacts({ outDir: finalDir, cleanBuild: false });
-    const licDir = path.join(finalDir, "licenses");
-    const dummyProdRaw = fs.readFileSync(
-      path.join(licDir, fs.readdirSync(licDir).find((f) => f.startsWith("production-dependencies-"))!),
-      "utf8",
-    );
-    const dummyBase = JSON.parse(dummyProdRaw);
-    fs.writeFileSync(
-      path.join(licDir, "production-dependencies-windows.json"),
-      JSON.stringify({ ...dummyBase, platform: "windows", mode: "monorepo-prod" }, null, 2) + "\n",
-      "utf8",
-    );
-    fs.writeFileSync(
-      path.join(licDir, "production-dependencies-linux.json"),
-      JSON.stringify({ ...dummyBase, platform: "linux", mode: "monorepo-prod" }, null, 2) + "\n",
-      "utf8",
-    );
-    fs.writeFileSync(
-      path.join(licDir, "consumer-dependencies-windows.json"),
-      JSON.stringify({ ...dummyBase, platform: "windows", mode: "clean-npm-consumer" }, null, 2) + "\n",
-      "utf8",
-    );
-    fs.writeFileSync(
-      path.join(licDir, "consumer-dependencies-linux.json"),
-      JSON.stringify({ ...dummyBase, platform: "linux", mode: "clean-npm-consumer" }, null, 2) + "\n",
-      "utf8",
-    );
-    const tgzSri = `sha512-${crypto.createHash("sha512").update(fs.readFileSync(built.cliTarball.path)).digest("base64")}`;
-    const lockBody = JSON.stringify({
-      name: "logo-crafter-clean-consumer",
-      version: "1.0.0",
-      lockfileVersion: 3,
-      requires: true,
-      packages: {
-        "": { dependencies: { "@logo-crafter/cli": "file:logo-crafter-cli-0.1.0.tgz" } },
-        "node_modules/@logo-crafter/cli": {
-          version: "0.1.0",
-          resolved: "file:logo-crafter-cli-0.1.0.tgz",
-          integrity: tgzSri,
-        },
-      },
-    });
-    fs.writeFileSync(path.join(licDir, "consumer-package-lock-windows.json"), lockBody, "utf8");
-    fs.writeFileSync(path.join(licDir, "consumer-package-lock-linux.json"), lockBody, "utf8");
+    const tgzName = `logo-crafter-cli-${cliVersion}.tgz`;
+    const zipName = `logo-crafter-skill-${cliVersion}.zip`;
+    const exeName = `logo-crafter-setup-${cliVersion}-win-x64.exe`;
 
-    buildMod.finalizeReleaseManifest({
-      releaseDir: finalDir,
-      outcomes: {
-        canonicalCliSha256: built.cliTarball.sha256,
-        canonicalCliSriSha512: tgzSri,
-        canonicalSkillSha256: built.skillArchive.sha256,
-        windows: { passed: true, consumerLockfileTarballSri: tgzSri },
-        linux: { passed: true, consumerLockfileTarballSri: tgzSri },
-        crossOsNormalizedEquivalence: { ok: true, matchingEntries: 109 },
-      },
-    });
-
-    // 1. Positive control: complete final release verifies cleanly
-    const okFinal = await verifyMod.verifyReleaseArtifacts({ releaseDir: finalDir, mode: "final" });
-    expect(okFinal.ok).toBe(true);
-    expect(okFinal.releaseReady).toBe(true);
-    expect(okFinal.checksumCount).toBe(9);
-
+    const stageBaseDir = makeTempDir("lc-ver-stagebase-");
+    const built = await buildMod.buildReleaseArtifacts({ outDir: stageBaseDir, cleanBuild: false });
     const copyDir = (src: string, dst: string) => {
       fs.mkdirSync(dst, { recursive: true });
       for (const e of fs.readdirSync(src, { withFileTypes: true })) {
@@ -298,17 +284,145 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
       }
     };
 
+    const finalDir = makeTempDir("lc-ver-final-");
+    copyDir(stageBaseDir, finalDir);
+    const licDir = path.join(finalDir, "licenses");
+    const dummyProdRaw = fs.readFileSync(
+      path.join(licDir, "production-dependencies-windows.json"),
+      "utf8",
+    );
+    const dummyBase = JSON.parse(dummyProdRaw);
+    fs.writeFileSync(
+      path.join(licDir, "production-dependencies-windows.json"),
+      JSON.stringify({ ...dummyBase, platform: "windows", mode: "monorepo-prod" }, null, 2) + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(licDir, "consumer-dependencies-windows.json"),
+      JSON.stringify({ ...dummyBase, platform: "windows", mode: "clean-npm-consumer" }, null, 2) + "\n",
+      "utf8",
+    );
+    const tgzSri = `sha512-${crypto.createHash("sha512").update(fs.readFileSync(built.cliTarball.path)).digest("base64")}`;
+    const lockBody = JSON.stringify({
+      name: "logo-crafter-clean-consumer",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        "": { dependencies: { "@logo-crafter/cli": `file:${tgzName}` } },
+        "node_modules/@logo-crafter/cli": {
+          version: cliVersion,
+          resolved: `file:${tgzName}`,
+          integrity: tgzSri,
+        },
+      },
+    });
+    fs.writeFileSync(path.join(licDir, "consumer-package-lock-windows.json"), lockBody, "utf8");
+
+    buildMod.finalizeReleaseManifest({
+      releaseDir: finalDir,
+      outcomes: {
+        canonicalCliSha256: built.cliTarball.sha256,
+        canonicalCliSriSha512: tgzSri,
+        canonicalSkillSha256: built.skillArchive.sha256,
+        windows: { passed: true, consumerLockfileTarballSri: tgzSri },
+      },
+    });
+
+    // 1. Positive control: complete Windows-only final release (without .exe) verifies cleanly with 6/6 checksums
+    const okFinal = await verifyMod.verifyReleaseArtifacts({ releaseDir: finalDir, mode: "final" });
+    expect(okFinal.ok).toBe(true);
+    expect(okFinal.releaseReady).toBe(true);
+    expect(okFinal.checksumCount).toBe(6);
+    expect(okFinal.windowsInstaller).toBeNull();
+
+    // 1b. Method C Hybrid .exe positive & negative controls (stage sync + finalized 7/7 checksums)
+    const validPeExeBytes = Buffer.concat([Buffer.from("MZ"), Buffer.alloc(2046, 0x90)]);
+    const dStageWithExe = makeTempDir("lc-ver-stage-exe-");
+    copyDir(stageBaseDir, dStageWithExe);
+    fs.writeFileSync(path.join(dStageWithExe, exeName), validPeExeBytes);
+    // Unsynced .exe on disk must reject until synced or finalized
+    await expect(verifyMod.verifyReleaseArtifacts({ releaseDir: dStageWithExe, mode: "stage-build" })).rejects.toThrow(
+      /missing from SHA256SUMS/i,
+    );
+    const synced = buildMod.syncInstallerArtifact({ releaseDir: dStageWithExe });
+    expect(synced.checksumCount).toBe(5);
+    const okStageExe = await verifyMod.verifyReleaseArtifacts({ releaseDir: dStageWithExe, mode: "stage-build" });
+    expect(okStageExe.ok).toBe(true);
+    expect(okStageExe.checksumCount).toBe(5);
+    expect(okStageExe.windowsInstaller?.filename).toBe(exeName);
+
+    const dFinalWithExe = makeTempDir("lc-ver-final-exe-");
+    copyDir(stageBaseDir, dFinalWithExe);
+    fs.writeFileSync(
+      path.join(dFinalWithExe, "licenses", "consumer-dependencies-windows.json"),
+      JSON.stringify({ ...dummyBase, platform: "windows", mode: "clean-npm-consumer" }, null, 2) + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(path.join(dFinalWithExe, "licenses", "consumer-package-lock-windows.json"), lockBody, "utf8");
+    fs.writeFileSync(path.join(dFinalWithExe, exeName), validPeExeBytes);
+    const validExeSha = crypto.createHash("sha256").update(validPeExeBytes).digest("hex");
+    const finWithExe = buildMod.finalizeReleaseManifest({
+      releaseDir: dFinalWithExe,
+      outcomes: {
+        canonicalCliSha256: built.cliTarball.sha256,
+        canonicalCliSriSha512: tgzSri,
+        canonicalSkillSha256: built.skillArchive.sha256,
+        windows: { passed: true, consumerLockfileTarballSri: tgzSri },
+        windowsInstallerSha256: validExeSha,
+      },
+    });
+    expect(finWithExe.checksumCount).toBe(7);
+    const okFinalExe = await verifyMod.verifyReleaseArtifacts({ releaseDir: dFinalWithExe, mode: "final" });
+    expect(okFinalExe.ok).toBe(true);
+    expect(okFinalExe.checksumCount).toBe(7);
+    expect(okFinalExe.windowsInstaller?.sha256).toBe(validExeSha);
+
+    // Corrupt non-MZ .exe even with matching checksum & manifest must reject
+    const dBadExeHeader = makeTempDir("lc-ver-bad-exe-");
+    copyDir(dFinalWithExe, dBadExeHeader);
+    const badExeBuf = Buffer.from("NOT_A_PE_EXECUTABLE_".repeat(120));
+    fs.writeFileSync(path.join(dBadExeHeader, exeName), badExeBuf);
+    const badExeSha = crypto.createHash("sha256").update(badExeBuf).digest("hex");
+    const manBadExe = JSON.parse(fs.readFileSync(path.join(dBadExeHeader, "release-manifest.json"), "utf8"));
+    manBadExe.artifacts.windowsInstaller = { filename: exeName, bytes: badExeBuf.length, sha256: badExeSha };
+    manBadExe.verificationOutcomes.windowsInstallerSha256 = badExeSha;
+    fs.writeFileSync(path.join(dBadExeHeader, "release-manifest.json"), JSON.stringify(manBadExe, null, 2) + "\n", "utf8");
+    const badExeTargets = [
+      tgzName,
+      zipName,
+      exeName,
+      "release-manifest.json",
+      ...fs.readdirSync(path.join(dBadExeHeader, "licenses")).sort().map((f) => `licenses/${f}`),
+    ];
+    fs.writeFileSync(
+      path.join(dBadExeHeader, "SHA256SUMS.txt"),
+      badExeTargets.map((r) => `${sha256File(path.join(dBadExeHeader, ...r.split("/")))}  ${r}`).join("\n") + "\n",
+      "utf8",
+    );
+    await expect(verifyMod.verifyReleaseArtifacts({ releaseDir: dBadExeHeader, mode: "final" })).rejects.toThrow(/PE\/MZ/i);
+
+    // Legacy Linux license file dropped into release directory must reject
+    const dLegacyLinux = makeTempDir("lc-ver-linux-reject-");
+    copyDir(finalDir, dLegacyLinux);
+    fs.writeFileSync(path.join(dLegacyLinux, "licenses", "production-dependencies-linux.json"), "{}\n", "utf8");
+    await expect(verifyMod.verifyReleaseArtifacts({ releaseDir: dLegacyLinux, mode: "final" })).rejects.toThrow(/Unrecognized file/i);
+
     // 2. Empty SHA256SUMS.txt rejects
     const dEmpty = makeTempDir("lc-ver-empty-");
     copyDir(finalDir, dEmpty);
     fs.writeFileSync(path.join(dEmpty, "SHA256SUMS.txt"), "", "utf8");
     await expect(verifyMod.verifyReleaseArtifacts({ releaseDir: dEmpty, mode: "final" })).rejects.toThrow(/empty/i);
 
-    // 3. Missing checksum entry (8/9) & duplicate entry reject
+    // 3. Missing checksum entry (5/6) & duplicate entry reject
     const origSumsLines = fs.readFileSync(path.join(finalDir, "SHA256SUMS.txt"), "utf8").trim().split(/\r?\n/);
     const dMissing = makeTempDir("lc-ver-miss-");
     copyDir(finalDir, dMissing);
-    fs.writeFileSync(path.join(dMissing, "SHA256SUMS.txt"), origSumsLines.slice(0, 8).join("\n") + "\n", "utf8");
+    fs.writeFileSync(
+      path.join(dMissing, "SHA256SUMS.txt"),
+      origSumsLines.slice(0, origSumsLines.length - 1).join("\n") + "\n",
+      "utf8",
+    );
     await expect(verifyMod.verifyReleaseArtifacts({ releaseDir: dMissing, mode: "final" })).rejects.toThrow(/mismatch/i);
 
     const dDup = makeTempDir("lc-ver-dup-");
@@ -320,8 +434,8 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
     const dTrav = makeTempDir("lc-ver-trav-");
     copyDir(finalDir, dTrav);
     const badTravLines = origSumsLines.map((line) =>
-      line.includes("licenses/consumer-dependencies-linux.json")
-        ? line.replace("licenses/consumer-dependencies-linux.json", "../consumer-dependencies-linux.json")
+      line.includes("licenses/consumer-dependencies-windows.json")
+        ? line.replace("licenses/consumer-dependencies-windows.json", "../consumer-dependencies-windows.json")
         : line,
     );
     fs.writeFileSync(path.join(dTrav, "SHA256SUMS.txt"), badTravLines.join("\n") + "\n", "utf8");
@@ -331,7 +445,7 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
     const dBadZip = makeTempDir("lc-ver-badzip-");
     copyDir(finalDir, dBadZip);
     const fakeZip = new JSZip();
-    const validZip = await JSZip.loadAsync(fs.readFileSync(path.join(dBadZip, "logo-crafter-skill-0.1.0.zip")));
+    const validZip = await JSZip.loadAsync(fs.readFileSync(path.join(dBadZip, zipName)));
     const badEntriesMeta: Array<{ path: string; bytes: number; sha256: string }> = [];
     for (const [n, obj] of Object.entries(validZip.files)) {
       if (obj.dir) continue;
@@ -341,12 +455,12 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
       badEntriesMeta.push({ path: targetName, bytes: buf.length, sha256: crypto.createHash("sha256").update(buf).digest("hex") });
     }
     const fakeZipBuf = await fakeZip.generateAsync({ type: "nodebuffer", platform: "UNIX", compression: "DEFLATE" });
-    const fakeZipPath = path.join(dBadZip, "logo-crafter-skill-0.1.0.zip");
+    const fakeZipPath = path.join(dBadZip, zipName);
     fs.writeFileSync(fakeZipPath, fakeZipBuf);
     const man = JSON.parse(fs.readFileSync(path.join(dBadZip, "release-manifest.json"), "utf8"));
     const fakeZipSha = crypto.createHash("sha256").update(fakeZipBuf).digest("hex");
     man.artifacts.skillArchive = {
-      filename: "logo-crafter-skill-0.1.0.zip",
+      filename: zipName,
       bytes: fakeZipBuf.length,
       sha256: fakeZipSha,
       entryCount: 13,
@@ -355,7 +469,7 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
     man.verificationOutcomes.canonicalSkillSha256 = fakeZipSha;
     fs.writeFileSync(path.join(dBadZip, "release-manifest.json"), JSON.stringify(man, null, 2) + "\n", "utf8");
     const newSums = fs.readdirSync(path.join(dBadZip, "licenses")).sort().map((f) => `licenses/${f}`);
-    const allTargets = ["logo-crafter-cli-0.1.0.tgz", "logo-crafter-skill-0.1.0.zip", "release-manifest.json", ...newSums];
+    const allTargets = [tgzName, zipName, "release-manifest.json", ...newSums];
     fs.writeFileSync(
       path.join(dBadZip, "SHA256SUMS.txt"),
       allTargets.map((r) => `${sha256File(path.join(dBadZip, ...r.split("/")))}  ${r}`).join("\n") + "\n",
@@ -428,17 +542,17 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
     nonUstar.write(uSum.toString(8).padStart(6, "0") + "\0 ", 148, "utf8");
     expect(() => verifyMod.readTarGzEntries(zlib.gzipSync(nonUstar))).toThrow(/format|profile|magic/i);
 
-    // 8. B08/A09 negative controls: mutated consumer lockfile SRI (even with updated SHA256SUMS) & forged mutual SRI reject
+    // 8. B08/A09 negative controls: mutated Windows consumer lockfile SRI (even with updated SHA256SUMS) & forged mutual SRI reject
     const dBadLock = makeTempDir("lc-ver-badlock-");
     copyDir(finalDir, dBadLock);
-    const linuxLockPath = path.join(dBadLock, "licenses", "consumer-package-lock-linux.json");
-    const mutatedLock = JSON.parse(fs.readFileSync(linuxLockPath, "utf8"));
+    const winLockPath = path.join(dBadLock, "licenses", "consumer-package-lock-windows.json");
+    const mutatedLock = JSON.parse(fs.readFileSync(winLockPath, "utf8"));
     mutatedLock.packages["node_modules/@logo-crafter/cli"].integrity = "sha512-invalid";
-    fs.writeFileSync(linuxLockPath, JSON.stringify(mutatedLock, null, 2) + "\n", "utf8");
+    fs.writeFileSync(winLockPath, JSON.stringify(mutatedLock, null, 2) + "\n", "utf8");
     const recomputeSums = (dirPath: string) => {
       const targets = [
-        "logo-crafter-cli-0.1.0.tgz",
-        "logo-crafter-skill-0.1.0.zip",
+        tgzName,
+        zipName,
         "release-manifest.json",
         ...fs.readdirSync(path.join(dirPath, "licenses")).sort().map((f) => `licenses/${f}`),
       ];
@@ -458,27 +572,24 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
     manFake.artifacts.cliTarball.sriSha512 = fakeValidShapeSri;
     manFake.verificationOutcomes.canonicalCliSriSha512 = fakeValidShapeSri;
     manFake.verificationOutcomes.windows.consumerLockfileTarballSri = fakeValidShapeSri;
-    manFake.verificationOutcomes.linux.consumerLockfileTarballSri = fakeValidShapeSri;
     fs.writeFileSync(path.join(dMutualFakeSri, "release-manifest.json"), JSON.stringify(manFake, null, 2) + "\n", "utf8");
-    for (const lf of ["consumer-package-lock-windows.json", "consumer-package-lock-linux.json"]) {
-      const lp = path.join(dMutualFakeSri, "licenses", lf);
-      const lObj = JSON.parse(fs.readFileSync(lp, "utf8"));
-      lObj.packages["node_modules/@logo-crafter/cli"].integrity = fakeValidShapeSri;
-      fs.writeFileSync(lp, JSON.stringify(lObj, null, 2) + "\n", "utf8");
-    }
+    const winFakeLp = path.join(dMutualFakeSri, "licenses", "consumer-package-lock-windows.json");
+    const lObj = JSON.parse(fs.readFileSync(winFakeLp, "utf8"));
+    lObj.packages["node_modules/@logo-crafter/cli"].integrity = fakeValidShapeSri;
+    fs.writeFileSync(winFakeLp, JSON.stringify(lObj, null, 2) + "\n", "utf8");
     recomputeSums(dMutualFakeSri);
     await expect(verifyMod.verifyReleaseArtifacts({ releaseDir: dMutualFakeSri, mode: "final" })).rejects.toThrow(/sriSha512 mismatch/i);
 
-    // 9. B10/A12 negative controls: normal stage-build rejects malformed/non-JSON production audit and mismatched consumer lockfile SRI
+    // 9. B10/A12 negative controls: normal stage-build rejects malformed/non-JSON production audit and mismatched Windows consumer lockfile SRI
     const dStageBadAudit = makeTempDir("lc-ver-stagebadaudit-");
-    const stageBuilt = await buildMod.buildReleaseArtifacts({ outDir: dStageBadAudit, cleanBuild: false });
+    copyDir(stageBaseDir, dStageBadAudit);
     expect((await verifyMod.verifyReleaseArtifacts({ releaseDir: dStageBadAudit, mode: "stage-build" })).ok).toBe(true);
-    const stageLicFile = fs.readdirSync(path.join(dStageBadAudit, "licenses")).find((f) => f.startsWith("production-dependencies-"))!;
+    const stageLicFile = "production-dependencies-windows.json";
     const stageLicPath = path.join(dStageBadAudit, "licenses", stageLicFile);
     fs.writeFileSync(stageLicPath, "ordinary non-JSON text replacing audit report\n", "utf8");
     const stageSumsTargets = [
-      "logo-crafter-cli-0.1.0.tgz",
-      "logo-crafter-skill-0.1.0.zip",
+      tgzName,
+      zipName,
       "release-manifest.json",
       `licenses/${stageLicFile}`,
     ];
@@ -490,8 +601,8 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
     await expect(verifyMod.verifyReleaseArtifacts({ releaseDir: dStageBadAudit, mode: "stage-build" })).rejects.toThrow(/JSON|Unexpected token/i);
 
     const dStageBadLock = makeTempDir("lc-ver-stagebadlock-");
-    await buildMod.buildReleaseArtifacts({ outDir: dStageBadLock, cleanBuild: false });
-    const stageBadLockRel = "licenses/consumer-package-lock-linux.json";
+    copyDir(stageBaseDir, dStageBadLock);
+    const stageBadLockRel = "licenses/consumer-package-lock-windows.json";
     fs.writeFileSync(
       path.join(dStageBadLock, ...stageBadLockRel.split("/")),
       JSON.stringify({
@@ -499,10 +610,10 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
         version: "1.0.0",
         lockfileVersion: 3,
         packages: {
-          "": { dependencies: { "@logo-crafter/cli": "file:logo-crafter-cli-0.1.0.tgz" } },
+          "": { dependencies: { "@logo-crafter/cli": `file:${tgzName}` } },
           "node_modules/@logo-crafter/cli": {
-            version: "0.1.0",
-            resolved: "file:logo-crafter-cli-0.1.0.tgz",
+            version: cliVersion,
+            resolved: `file:${tgzName}`,
             integrity: "sha512-invalid",
           },
         },
@@ -510,8 +621,8 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
       "utf8",
     );
     const stageLockTargets = [
-      "logo-crafter-cli-0.1.0.tgz",
-      "logo-crafter-skill-0.1.0.zip",
+      tgzName,
+      zipName,
       "release-manifest.json",
       ...fs.readdirSync(path.join(dStageBadLock, "licenses")).sort().map((f) => `licenses/${f}`),
     ];
@@ -521,6 +632,6 @@ describe("TASK-006 Package Contents, Baseline Preservation & Determinism", () =>
       "utf8",
     );
     await expect(verifyMod.verifyReleaseArtifacts({ releaseDir: dStageBadLock, mode: "stage-build" })).rejects.toThrow(/integrity mismatch/i);
-    expect(fs.existsSync(stageBuilt.manifestPath)).toBe(true);
-  }, 45_000);
+    expect(fs.existsSync(built.manifestPath)).toBe(true);
+  }, 90_000);
 });

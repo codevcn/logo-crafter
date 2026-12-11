@@ -8,6 +8,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../..");
+const cliPkgMeta = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "packages", "cli", "package.json"), "utf8"),
+) as { version: string; os?: string[] };
+const cliVersion = cliPkgMeta.version;
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -58,8 +62,9 @@ afterEach(async () => {
   await new Promise((r) => setTimeout(r, 20));
 });
 
-describe("TASK-006 License, Native Binary & OFL-1.1 Font Attribution Audit", () => {
-  it("LICENSE-01: verifies monorepo and actual clean npm consumer dependency trees contain zero unresolved conflicts", async () => {
+describe("Windows-only License, Native Binary & OFL-1.1 Font Attribution Audit", () => {
+  it("LICENSE-01: verifies Windows monorepo and actual clean npm consumer dependency trees contain zero unresolved conflicts", async () => {
+    expect(process.platform).toBe("win32");
     const auditMod = (await import(pathToFileURL(path.join(repoRoot, "scripts", "audit-licenses.mjs")).href)) as {
       auditCliDependencies: (opts: {
         rootPkgJsonPath: string;
@@ -69,6 +74,7 @@ describe("TASK-006 License, Native Binary & OFL-1.1 Font Attribution Audit", () 
       }) => {
         unresolvedCount: number;
         packageCount: number;
+        rootPackage: { version: string; os: string[] | null };
         packages: Array<{
           name: string;
           version: string;
@@ -86,7 +92,7 @@ describe("TASK-006 License, Native Binary & OFL-1.1 Font Attribution Audit", () 
       }>;
     };
 
-    const platformName = process.platform === "win32" ? "windows" : "linux";
+    const platformName = "windows";
     const monorepoAudit = auditMod.auditCliDependencies({
       rootPkgJsonPath: path.join(repoRoot, "packages", "cli", "package.json"),
       fontsDir: path.join(repoRoot, "packages", "cli", "assets", "fonts"),
@@ -95,6 +101,10 @@ describe("TASK-006 License, Native Binary & OFL-1.1 Font Attribution Audit", () 
     });
     expect(monorepoAudit.unresolvedCount).toBe(0);
     expect(monorepoAudit.packageCount).toBeGreaterThanOrEqual(30);
+    expect(monorepoAudit.rootPackage.version).toBe(cliVersion);
+    if (cliVersion !== "0.1.0") {
+      expect(monorepoAudit.rootPackage.os).toEqual(["win32"]);
+    }
     expect(monorepoAudit.packages.some((p) => p.name === "potrace")).toBe(false);
     expect(
       monorepoAudit.packages.every(
@@ -108,15 +118,16 @@ describe("TASK-006 License, Native Binary & OFL-1.1 Font Attribution Audit", () 
     const rel = await buildMod.buildReleaseArtifacts({ outDir: relDir, cleanBuild: false });
     const proj = path.join(tmp, "consumer");
     const cacheDir = path.join(os.tmpdir(), "lc-shared-release-npm-cache");
+    const tgzName = `logo-crafter-cli-${cliVersion}.tgz`;
     fs.mkdirSync(proj, { recursive: true });
     fs.mkdirSync(cacheDir, { recursive: true });
-    fs.copyFileSync(rel.cliTarball.path, path.join(proj, "logo-crafter-cli-0.1.0.tgz"));
+    fs.copyFileSync(rel.cliTarball.path, path.join(proj, tgzName));
     fs.writeFileSync(
       path.join(proj, "package.json"),
       JSON.stringify({
         name: "consumer-license-audit",
         private: true,
-        dependencies: { "@logo-crafter/cli": "file:./logo-crafter-cli-0.1.0.tgz" },
+        dependencies: { "@logo-crafter/cli": `file:./${tgzName}` },
       }),
     );
 
@@ -136,11 +147,8 @@ describe("TASK-006 License, Native Binary & OFL-1.1 Font Attribution Audit", () 
     expect(consumerAudit.unresolvedCount).toBe(0);
     expect(consumerAudit.packages.some((p) => p.name === "sharp")).toBe(true);
     expect(consumerAudit.packages.some((p) => p.name === "jszip")).toBe(true);
-    if (process.platform === "win32") {
-      expect(consumerAudit.packages.some((p) => p.name === "@img/sharp-win32-x64" && p.spdx.includes("LGPL-3.0-or-later"))).toBe(true);
-    } else if (process.platform === "linux") {
-      expect(consumerAudit.packages.some((p) => p.name === "@img/sharp-libvips-linux-x64" && p.spdx.includes("LGPL-3.0-or-later"))).toBe(true);
-    }
+    expect(consumerAudit.packages.some((p) => p.name === "@img/sharp-win32-x64" && p.spdx.includes("LGPL-3.0-or-later"))).toBe(true);
+    expect(consumerAudit.packages.some((p) => p.name === "@neplex/vectorizer-win32-x64-msvc" && p.spdx === "MIT")).toBe(true);
   }, 120_000);
 
   it("LICENSE-02: verifies MIT LICENSE, OFL-1.1 Noto Sans hashes, LGPL-3.0-or-later boundary, and THIRD-PARTY-NOTICES sync", () => {
