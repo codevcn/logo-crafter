@@ -7,8 +7,10 @@ import { runCliWithApp } from "../../src/cli/commands/register-commands.js";
 import type { TtyReadableStream } from "../../src/cli/prompts/credential-prompt.js";
 import { createApplication, type ApplicationDependencies } from "../../src/composition-root.js";
 import { loadCloudflareCredentials } from "../../src/config/credentials.js";
+import { getProtectedWorkspaceRoots, resolveCanonicalStateDir } from "../../src/config/paths.js";
 import type { HttpTransport } from "../../src/providers/cloudflare/http.js";
 import { MODEL_ID } from "../../src/schemas/constants.js";
+import { createSolidRaster } from "../fixtures/raster-fixtures.js";
 
 const tempDirs: string[] = [];
 
@@ -472,4 +474,246 @@ describe("Integration Tests: logocrafter setup", () => {
       }).source,
     ).toBe("canonical-store");
   }, 15_000);
+
+  it("SETUP-INT-05 / HOTFIX-021: allows setup/doctor/clear from OS home, drive root, and canonical parent cwds while blocking repo and unmarked-sibling cwds", async () => {
+    const base = makeTempDir("lc-setup-cwd-");
+    const fakeHome = path.join(base, "fake-home");
+    const fakeStateDir = resolveCanonicalStateDir(process.platform, fakeHome);
+    const fakeStateParent = path.dirname(fakeStateDir);
+    const unmarkedSibling = path.join(base, "unmarked-site");
+    const unmarkedStateInside = path.join(unmarkedSibling, "state-inside");
+    const markedRepo = path.join(base, "marked-repo");
+    const markedStateInside = path.join(markedRepo, "state-inside");
+
+    fs.mkdirSync(fakeStateParent, { recursive: true });
+    fs.mkdirSync(unmarkedSibling, { recursive: true });
+    fs.mkdirSync(path.join(markedRepo, ".git"), { recursive: true });
+
+    const acct = ["acct", "cwd", "test", "12345678"].join("_");
+    const tok = ["tok", "cwd", "test", "secret987"].join("_");
+
+    let netCalls = 0;
+    const transport = createVerifiedAuthTransport({
+      onUrl: () => {
+        netCalls += 1;
+      },
+    });
+
+    const origCwd = process.cwd();
+    try {
+      // 1) cwd = drive root of temp dir (no repo markers) -> PASS without passing workspaceRoots
+      const tempDriveRoot = path.parse(base).root;
+      const rootHasMarker = [".git", "pnpm-workspace.yaml", "package.json"].some((m) =>
+        fs.existsSync(path.join(tempDriveRoot, m)),
+      );
+      if (!rootHasMarker) {
+        const rootStateDir = path.join(base, "drive-root-state");
+        process.chdir(tempDriveRoot);
+        const setupRootRes = await runCliCapture(["setup", "--stdin", "--json"], {
+          stateDirectory: rootStateDir,
+          transport,
+          env: {},
+          readStdinText: async () => JSON.stringify({ accountId: acct, apiToken: tok }),
+        });
+        expect(setupRootRes.code).toBe(0);
+        expect(setupRootRes.json.data.configured).toBe(true);
+
+        const docRootRes = await runCliCapture(["doctor", "--json"], {
+          stateDirectory: rootStateDir,
+          transport,
+          env: {},
+        });
+        expect(docRootRes.code).toBe(0);
+        expect(docRootRes.json.data.checks.credentials.ok).toBe(true);
+
+        const clearRootRes = await runCliCapture(["setup", "--clear", "--json"], {
+          stateDirectory: rootStateDir,
+          env: {},
+        });
+        expect(clearRootRes.code).toBe(0);
+        expect(clearRootRes.json.data.removed).toBe(true);
+      }
+
+      // 2) cwd = real OS user home (no repo markers) -> PASS
+      const realHome = os.userInfo().homedir;
+      const homeHasMarker = [".git", "pnpm-workspace.yaml", "package.json"].some((m) =>
+        fs.existsSync(path.join(realHome, m)),
+      );
+      if (!homeHasMarker) {
+        const homeTestState = path.join(base, "from-real-home-state");
+        process.chdir(realHome);
+        const setupHomeRes = await runCliCapture(["setup", "--stdin", "--skip-verify", "--json"], {
+          stateDirectory: homeTestState,
+          env: {},
+          readStdinText: async () => JSON.stringify({ accountId: acct, apiToken: tok }),
+        });
+        expect(setupHomeRes.code).toBe(0);
+        expect(setupHomeRes.json.data.configured).toBe(true);
+
+        const clearHomeRes = await runCliCapture(["setup", "--clear", "--json"], {
+          stateDirectory: homeTestState,
+          env: {},
+        });
+        expect(clearHomeRes.code).toBe(0);
+        expect(clearHomeRes.json.data.removed).toBe(true);
+      }
+
+      // 3) cwd = synthetic OS home / parent of canonical state dir -> PASS
+      const homeRoots = getProtectedWorkspaceRoots(fakeHome, {
+        osHomeDir: fakeHome,
+        canonicalStateDir: fakeStateDir,
+      });
+      expect(homeRoots).toEqual([]);
+      const parentRoots = getProtectedWorkspaceRoots(fakeStateParent, {
+        osHomeDir: fakeHome,
+        canonicalStateDir: fakeStateDir,
+      });
+      expect(parentRoots).toEqual([]);
+
+      const setupFakeHome = await runCliCapture(["setup", "--stdin", "--json"], {
+        stateDirectory: fakeStateDir,
+        workspaceRoots: parentRoots,
+        transport,
+        env: {},
+        readStdinText: async () => JSON.stringify({ accountId: acct, apiToken: tok }),
+      });
+      expect(setupFakeHome.code).toBe(0);
+      expect(setupFakeHome.json.data.configured).toBe(true);
+
+      const docFakeHome = await runCliCapture(["doctor", "--json"], {
+        stateDirectory: fakeStateDir,
+        workspaceRoots: homeRoots,
+        transport,
+        env: {},
+      });
+      expect(docFakeHome.code).toBe(0);
+      expect(docFakeHome.json.data.checks.credentials).toEqual({
+        ok: true,
+        source: "canonical-store",
+        errorCode: null,
+      });
+
+      const clearFakeHome = await runCliCapture(["setup", "--clear", "--json"], {
+        stateDirectory: fakeStateDir,
+        workspaceRoots: homeRoots,
+        env: {},
+      });
+      expect(clearFakeHome.code).toBe(0);
+      expect(clearFakeHome.json.data.removed).toBe(true);
+
+      // Re-save and verify generate & edit both load canonical-store cleanly when workspaceRoots is []
+      const png256 = await createSolidRaster(256, 256, "png");
+      const infTransport: HttpTransport = {
+        fetch: async (url, init) => {
+          if (url.includes("/ai/run/")) {
+            return new Response(
+              JSON.stringify({ success: true, result: { image: png256.toString("base64") } }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return transport.fetch(url, init);
+        },
+      };
+      const reSetup = await runCliCapture(["setup", "--stdin", "--skip-verify", "--json"], {
+        stateDirectory: fakeStateDir,
+        workspaceRoots: homeRoots,
+        env: {},
+        readStdinText: async () => JSON.stringify({ accountId: acct, apiToken: tok }),
+      });
+      expect(reSetup.code).toBe(0);
+
+      const genOut = path.join(base, "gen-cwd-ok.png");
+      const genRes = await runCliCapture(
+        [
+          "generate",
+          "--task-id",
+          "cwd-hotfix-01",
+          "--round",
+          "1",
+          "--prompt",
+          "minimal geometric icon",
+          "--width",
+          "256",
+          "--height",
+          "256",
+          "--output",
+          genOut,
+          "--json",
+        ],
+        {
+          stateDirectory: fakeStateDir,
+          workspaceRoots: homeRoots,
+          transport: infTransport,
+          env: {},
+        },
+      );
+      expect(genRes.code).toBe(0);
+      expect(fs.existsSync(genOut)).toBe(true);
+
+      const editOut = path.join(base, "edit-cwd-ok.png");
+      const editRes = await runCliCapture(
+        [
+          "edit",
+          "--task-id",
+          "cwd-hotfix-01",
+          "--round",
+          "2",
+          "--input",
+          genOut,
+          "--prompt",
+          "sharpen icon lines",
+          "--width",
+          "256",
+          "--height",
+          "256",
+          "--output",
+          editOut,
+          "--json",
+        ],
+        {
+          stateDirectory: fakeStateDir,
+          workspaceRoots: homeRoots,
+          transport: infTransport,
+          env: {},
+        },
+      );
+      expect(editRes.code).toBe(0);
+      expect(fs.existsSync(editOut)).toBe(true);
+
+      const finalClear = await runCliCapture(["setup", "--clear", "--json"], {
+        stateDirectory: fakeStateDir,
+        workspaceRoots: homeRoots,
+        env: {},
+      });
+      expect(finalClear.code).toBe(0);
+      expect(finalClear.json.data.removed).toBe(true);
+
+      // 4) cwd = unmarked project folder containing stateDir -> FAIL with FORBIDDEN_IN_REPO_CREDENTIALS (0 net calls)
+      const callsBeforeUnmarked = netCalls;
+      process.chdir(unmarkedSibling);
+      const unmarkedFail = await runCliCapture(["setup", "--stdin", "--json"], {
+        stateDirectory: unmarkedStateInside,
+        transport,
+        env: {},
+        readStdinText: async () => JSON.stringify({ accountId: acct, apiToken: tok }),
+      });
+      expect(unmarkedFail.code).toBe(3);
+      expect(unmarkedFail.json.error.code).toBe("FORBIDDEN_IN_REPO_CREDENTIALS");
+      expect(netCalls).toBe(callsBeforeUnmarked);
+
+      // 5) cwd = marked repository containing stateDir -> FAIL with FORBIDDEN_IN_REPO_CREDENTIALS (0 net calls)
+      process.chdir(markedRepo);
+      const markedFail = await runCliCapture(["setup", "--stdin", "--json"], {
+        stateDirectory: markedStateInside,
+        transport,
+        env: {},
+        readStdinText: async () => JSON.stringify({ accountId: acct, apiToken: tok }),
+      });
+      expect(markedFail.code).toBe(3);
+      expect(markedFail.json.error.code).toBe("FORBIDDEN_IN_REPO_CREDENTIALS");
+      expect(netCalls).toBe(callsBeforeUnmarked);
+    } finally {
+      process.chdir(origCwd);
+    }
+  }, 20_000);
 });

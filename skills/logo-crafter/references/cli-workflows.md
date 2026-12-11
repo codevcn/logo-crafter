@@ -1,6 +1,6 @@
 # CLI Workflows & `check-tool.mjs` Contract Reference
 
-All Skill runtime interactions with `@logo-crafter/cli` (`v0.2.0`, binary `logocrafter`, Windows 11 `x64` / `win32`) MUST go through subprocess commands with `--json` using the exact invocation resolved by [`../scripts/check-tool.mjs`](../scripts/check-tool.mjs). Never import `packages/cli/src/` or `packages/cli/dist/` modules inside Skill scripts.
+All Skill runtime interactions with `@logo-crafter/cli` (`v0.2.1`, binary `logocrafter`, Windows 11 `x64` / `win32`) MUST go through subprocess commands with `--json` using the exact invocation resolved by [`../scripts/check-tool.mjs`](../scripts/check-tool.mjs). Never import `packages/cli/src/` or `packages/cli/dist/` modules inside Skill scripts.
 
 ## 1. Pre-Flight Helper Contract (`scripts/check-tool.mjs`)
 

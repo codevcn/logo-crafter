@@ -22,23 +22,54 @@ export function isPathInsideDir(targetPath: string, parentDir: string): boolean 
   return true;
 }
 
-/**
- * Walk ancestors up to the filesystem root and collect every containing package,
- * monorepo (`pnpm-workspace.yaml`), and Git root. Ensures nested `cwd` (such as
- * `packages/cli`) still protects the enclosing repository root and sibling packages.
- */
-export function getProtectedWorkspaceRoots(startDir = process.cwd()): string[] {
+const REPO_MARKERS = [".git", "pnpm-workspace.yaml", "package.json"] as const;
+
+export interface ProtectedWorkspaceRootOptions {
+  osHomeDir?: string;
+  canonicalStateDir?: string;
+}
+
+function tryRealpath(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+function tryResolveTrustedHomeDir(): string | null {
+  try {
+    const raw = os.userInfo().homedir;
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (trimmed.length > 0 && path.isAbsolute(trimmed)) {
+      return path.resolve(trimmed);
+    }
+  } catch {
+    // Ignore os.userInfo() errors and fall back cleanly
+  }
+  return null;
+}
+
+function tryResolveCanonicalStateDirSafe(trustedHomeDir?: string): string | null {
+  try {
+    return path.resolve(resolveCanonicalStateDir(process.platform, trustedHomeDir));
+  } catch {
+    return null;
+  }
+}
+
+function findAncestorRepoMarkers(startDir: string): string[] {
   let current: string;
   try {
     current = path.resolve(startDir);
   } catch {
-    return [process.cwd()];
+    return [];
   }
 
   const found: string[] = [];
   for (;;) {
     let hasMarker = false;
-    for (const marker of [".git", "pnpm-workspace.yaml", "package.json"]) {
+    for (const marker of REPO_MARKERS) {
       try {
         if (fs.existsSync(path.join(current, marker))) {
           hasMarker = true;
@@ -56,7 +87,92 @@ export function getProtectedWorkspaceRoots(startDir = process.cwd()): string[] {
     current = parent;
   }
 
-  return found.length > 0 ? found : [path.resolve(startDir)];
+  return found;
+}
+
+function isNonProjectSystemOrAncestorDir(
+  resolvedStart: string,
+  options?: ProtectedWorkspaceRootOptions,
+): boolean {
+  // Filesystem roots (e.g., "C:\\" or "/") are never treated as unmarked project folders.
+  if (path.dirname(resolvedStart) === resolvedStart) {
+    return true;
+  }
+
+  const resolvedRealStart = tryRealpath(resolvedStart);
+  const osHomeDir =
+    options?.osHomeDir !== undefined
+      ? path.isAbsolute(options.osHomeDir)
+        ? path.resolve(options.osHomeDir)
+        : null
+      : tryResolveTrustedHomeDir();
+  if (
+    osHomeDir &&
+    (isPathInsideDir(osHomeDir, resolvedStart) ||
+      isPathInsideDir(tryRealpath(osHomeDir), resolvedRealStart))
+  ) {
+    return true;
+  }
+
+  const canonicalStateDir =
+    options?.canonicalStateDir !== undefined
+      ? path.isAbsolute(options.canonicalStateDir)
+        ? path.resolve(options.canonicalStateDir)
+        : null
+      : options?.osHomeDir !== undefined
+        ? osHomeDir
+          ? tryResolveCanonicalStateDirSafe(osHomeDir)
+          : null
+        : tryResolveCanonicalStateDirSafe();
+  if (
+    canonicalStateDir &&
+    (isPathInsideDir(canonicalStateDir, resolvedStart) ||
+      isPathInsideDir(tryRealpath(canonicalStateDir), resolvedRealStart))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function isPathInsideWorkspace(targetPath: string, normalizedRoots: readonly string[]): boolean {
+  return (
+    normalizedRoots.some((root) => isPathInsideDir(targetPath, root)) ||
+    findAncestorRepoMarkers(targetPath).length > 0
+  );
+}
+
+/**
+ * Walk ancestors up to the filesystem root and collect every containing package,
+ * monorepo (`pnpm-workspace.yaml`), and Git root. Ensures nested `cwd` (such as
+ * `packages/cli`) still protects the enclosing repository root and sibling packages.
+ *
+ * When no repository markers exist in any ancestor, filesystem roots and ancestors
+ * enclosing the OS user home directory or canonical state directory return `[]` so
+ * running from `%USERPROFILE%`, `C:\Users`, `AppData`, or `C:\` does not mistakenly
+ * classify `<UserHome>\AppData\Local\LogoCrafter` as inside a project workspace.
+ */
+export function getProtectedWorkspaceRoots(
+  startDir = process.cwd(),
+  options?: ProtectedWorkspaceRootOptions,
+): string[] {
+  let resolvedStart: string;
+  try {
+    resolvedStart = path.resolve(startDir);
+  } catch {
+    return [];
+  }
+
+  const found = findAncestorRepoMarkers(resolvedStart);
+  if (found.length > 0) {
+    return found;
+  }
+
+  if (isNonProjectSystemOrAncestorDir(resolvedStart, options)) {
+    return [];
+  }
+
+  return [resolvedStart];
 }
 
 /**
@@ -163,7 +279,10 @@ export function assertExternalDirOutsideRepo(
     throw new AppError("IO_ERROR", "Credentials directory path could not be resolved.");
   }
 
-  const normalizedRoots = normalizeWorkspaceRoots(forbiddenRoots);
+  const normalizedRoots = normalizeWorkspaceRoots([
+    ...forbiddenRoots,
+    ...findAncestorRepoMarkers(resolvedDir),
+  ]);
   for (const root of normalizedRoots) {
     if (isPathInsideDir(resolvedDir, root) || isPathInsideDir(resolvedFile, root)) {
       throw new AppError(
@@ -176,7 +295,7 @@ export function assertExternalDirOutsideRepo(
   const fileLstat = tryLstatPath(resolvedFile);
   if (fileLstat) {
     const fileTarget = resolveAnySymlinkOrRealTarget(resolvedFile);
-    if (fileTarget && normalizedRoots.some((root) => isPathInsideDir(fileTarget, root))) {
+    if (fileTarget && isPathInsideWorkspace(fileTarget, normalizedRoots)) {
       throw new AppError(
         "FORBIDDEN_IN_REPO_CREDENTIALS",
         "Credentials symlink or junction target resolves inside the project workspace.",
@@ -196,7 +315,7 @@ export function assertExternalDirOutsideRepo(
   const dirLstat = tryLstatPath(resolvedDir);
   if (dirLstat) {
     const dirTarget = resolveAnySymlinkOrRealTarget(resolvedDir);
-    if (dirTarget && normalizedRoots.some((root) => isPathInsideDir(dirTarget, root))) {
+    if (dirTarget && isPathInsideWorkspace(dirTarget, normalizedRoots)) {
       throw new AppError(
         "FORBIDDEN_IN_REPO_CREDENTIALS",
         "Credentials directory symlink or junction resolves inside the project workspace.",
@@ -218,7 +337,7 @@ export function assertExternalDirOutsideRepo(
     const ancLstat = tryLstatPath(cursor);
     if (ancLstat) {
       const ancTarget = resolveAnySymlinkOrRealTarget(cursor);
-      if (ancTarget && normalizedRoots.some((root) => isPathInsideDir(ancTarget, root))) {
+      if (ancTarget && isPathInsideWorkspace(ancTarget, normalizedRoots)) {
         throw new AppError(
           "FORBIDDEN_IN_REPO_CREDENTIALS",
           "Credentials directory ancestor resolves inside the project workspace.",
@@ -255,7 +374,10 @@ export function assertExternalFileOutsideRepo(
     );
   }
 
-  const normalizedRoots = normalizeWorkspaceRoots(forbiddenRoots);
+  const normalizedRoots = normalizeWorkspaceRoots([
+    ...forbiddenRoots,
+    ...findAncestorRepoMarkers(resolvedCandidate),
+  ]);
 
   for (const root of normalizedRoots) {
     if (isPathInsideDir(resolvedCandidate, root)) {
@@ -286,13 +408,11 @@ export function assertExternalFileOutsideRepo(
     );
   }
 
-  for (const root of normalizedRoots) {
-    if (isPathInsideDir(realTarget, root)) {
-      throw new AppError(
-        "FORBIDDEN_IN_REPO_CREDENTIALS",
-        "Credentials symlink or junction target resolves inside the project workspace.",
-      );
-    }
+  if (isPathInsideWorkspace(realTarget, normalizedRoots)) {
+    throw new AppError(
+      "FORBIDDEN_IN_REPO_CREDENTIALS",
+      "Credentials symlink or junction target resolves inside the project workspace.",
+    );
   }
 
   let targetStat: fs.Stats;

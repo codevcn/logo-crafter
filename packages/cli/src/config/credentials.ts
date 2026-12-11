@@ -180,10 +180,7 @@ export function loadCloudflareCredentials(
   options: LoadCredentialsOptions = {},
 ): CloudflareCredentials {
   const env = options.env ?? process.env;
-  const roots =
-    options.workspaceRoots && options.workspaceRoots.length > 0
-      ? options.workspaceRoots
-      : getProtectedWorkspaceRoots(process.cwd());
+  const roots = options.workspaceRoots ?? getProtectedWorkspaceRoots(process.cwd());
 
   const envAccountId =
     env.LOGO_CRAFTER_CLOUDFLARE_ACCOUNT_ID?.trim() || env.CLOUDFLARE_ACCOUNT_ID?.trim() || undefined;
@@ -250,10 +247,7 @@ export function writeCanonicalCredentials(options: WriteCanonicalCredentialsOpti
 } {
   const cleanAccountId = validateCredentialValue(options.accountId, "Cloudflare Account ID");
   const cleanApiToken = validateCredentialValue(options.apiToken, "Cloudflare API Token");
-  const roots =
-    options.workspaceRoots && options.workspaceRoots.length > 0
-      ? options.workspaceRoots
-      : getProtectedWorkspaceRoots(process.cwd());
+  const roots = options.workspaceRoots ?? getProtectedWorkspaceRoots(process.cwd());
 
   const { resolvedDir, resolvedFile } = assertExternalDirOutsideRepo(
     options.stateDirectory,
@@ -283,10 +277,7 @@ export interface ClearCanonicalCredentialsOptions {
 export function clearCanonicalCredentials(options: ClearCanonicalCredentialsOptions): {
   removed: boolean;
 } {
-  const roots =
-    options.workspaceRoots && options.workspaceRoots.length > 0
-      ? options.workspaceRoots
-      : getProtectedWorkspaceRoots(process.cwd());
+  const roots = options.workspaceRoots ?? getProtectedWorkspaceRoots(process.cwd());
 
   const { resolvedFile } = assertExternalDirOutsideRepo(
     options.stateDirectory,

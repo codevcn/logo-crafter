@@ -197,7 +197,7 @@ async function seedRecognizedBrandKit(
   const sourceSha = "b".repeat(64);
   const manifestObj = {
     schemaVersion: 1,
-    generator: { name: "logo-crafter", version: "0.2.0" },
+    generator: { name: "logo-crafter", version: "0.2.1" },
     brand: {},
     source: {
       format: "png",

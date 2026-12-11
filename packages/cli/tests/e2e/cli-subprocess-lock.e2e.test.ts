@@ -158,7 +158,7 @@ describe("Stage 5 & 6 Subprocess E2E Tests: Compiled CLI Binary, Canonical State
     expect(verJsonRes.code).toBe(0);
     expect(verJsonRes.stderr).toBe("");
     expect(JSON.parse(verJsonRes.stdout).success).toBe(true);
-    expect(JSON.parse(verJsonRes.stdout).data.version).toBe("0.2.0");
+    expect(JSON.parse(verJsonRes.stdout).data.version).toBe("0.2.1");
 
     const subHelpJson = await runCompiledSubprocess(["generate", "--help", "--json"], noCredEnv);
     expect(subHelpJson.code).toBe(0);

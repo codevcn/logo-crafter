@@ -301,7 +301,7 @@ export async function buildReleaseArtifacts({
   platformName = process.platform === "win32" ? "windows" : "linux",
 } = {}) {
   if (platformName !== "windows") {
-    throw new Error(`Unsupported release platform '${platformName}': v0.2.0 pipeline is Windows-only ('windows').`);
+    throw new Error(`Unsupported release platform '${platformName}': v0.2.1 pipeline is Windows-only ('windows').`);
   }
   const resolvedRoot = path.resolve(repoRoot);
   const cliMeta = readTargetCliPackageMeta(resolvedRoot);

@@ -506,6 +506,100 @@ describe("Stage 2 & 4 Unit Tests: CFG, SEC-SCAN, BOUND-READ, FILE-PREFLIGHT, IMG
     }
   });
 
+  it("HOTFIX-021/CFG-03: allows unmarked OS home, parent, AppData, and drive root cwds while preserving repo and unmarked-project containment", () => {
+    const base = makeTempDir("lc-hotfix-roots-");
+    const usersRoot = path.join(base, "Users");
+    const fakeHome = path.join(usersRoot, "alice");
+    const fakeStateDir = resolveCanonicalStateDir(process.platform, fakeHome);
+    const fakeStateParent = path.dirname(fakeStateDir);
+    const unmarkedProject = path.join(fakeHome, "Desktop", "brand-site");
+
+    fs.mkdirSync(fakeStateParent, { recursive: true });
+    fs.mkdirSync(unmarkedProject, { recursive: true });
+
+    const rootOpts = { osHomeDir: fakeHome, canonicalStateDir: fakeStateDir };
+    expect(getProtectedWorkspaceRoots(usersRoot, rootOpts)).toEqual([]);
+    expect(getProtectedWorkspaceRoots(fakeHome, rootOpts)).toEqual([]);
+    expect(getProtectedWorkspaceRoots(fakeStateParent, rootOpts)).toEqual([]);
+    expect(getProtectedWorkspaceRoots(fakeStateDir, rootOpts)).toEqual([]);
+    expect(getProtectedWorkspaceRoots(unmarkedProject, rootOpts)).toEqual([
+      path.resolve(unmarkedProject),
+    ]);
+
+    const fsRoot = path.parse(base).root;
+    const hasFsRootMarker = [".git", "pnpm-workspace.yaml", "package.json"].some((m) =>
+      fs.existsSync(path.join(fsRoot, m)),
+    );
+    if (!hasFsRootMarker) {
+      expect(getProtectedWorkspaceRoots(fsRoot, rootOpts)).toEqual([]);
+    }
+
+    const realHome = os.userInfo().homedir;
+    const hasRealHomeMarker = [".git", "pnpm-workspace.yaml", "package.json"].some((m) =>
+      fs.existsSync(path.join(realHome, m)),
+    );
+    if (!hasRealHomeMarker) {
+      expect(getProtectedWorkspaceRoots(realHome)).toEqual([]);
+      expect(getProtectedWorkspaceRoots(path.dirname(realHome))).toEqual([]);
+      expect(getProtectedWorkspaceRoots(resolveCanonicalStateDir())).toEqual([]);
+    }
+
+    // Explicit empty workspaceRoots: [] is respected even when process.cwd() is inside the monorepo
+    const acct = ["acct", "hotfix", "1234567890abcdef"].join("_");
+    const tok = ["tok", "hotfix", "1234567890abcdef"].join("_");
+    const written = writeCanonicalCredentials({
+      accountId: acct,
+      apiToken: tok,
+      stateDirectory: fakeStateDir,
+      workspaceRoots: [],
+    });
+    expect(written.credentialsPath).toBe(path.join(path.resolve(fakeStateDir), "credentials.txt"));
+    expect(
+      loadCloudflareCredentials({
+        env: {},
+        stateDirectory: fakeStateDir,
+        workspaceRoots: [],
+      }),
+    ).toEqual({ accountId: acct, apiToken: tok, source: "canonical-store" });
+    expect(clearCanonicalCredentials({ stateDirectory: fakeStateDir, workspaceRoots: [] })).toEqual({
+      removed: true,
+    });
+
+    // Unmarked project folder still rejects credentials stored inside it
+    const unmarkedLeak = path.join(unmarkedProject, "creds.txt");
+    fs.writeFileSync(unmarkedLeak, JSON.stringify({ accountId: acct, apiToken: tok }), "utf8");
+    expect(() =>
+      loadCloudflareCredentials({
+        env: { LOGO_CRAFTER_CREDENTIALS_FILE: unmarkedLeak },
+        workspaceRoots: getProtectedWorkspaceRoots(unmarkedProject, rootOpts),
+      }),
+    ).toThrowError(/inside the project workspace/);
+
+    // External real .git repository is ALWAYS rejected even when workspaceRoots is []
+    const externalGitRepo = path.join(base, "other-git-repo");
+    fs.mkdirSync(path.join(externalGitRepo, ".git"), { recursive: true });
+    const repoCredFile = path.join(externalGitRepo, "creds.txt");
+    fs.writeFileSync(repoCredFile, JSON.stringify({ accountId: acct, apiToken: tok }), "utf8");
+    expect(() =>
+      loadCloudflareCredentials({
+        env: { LOGO_CRAFTER_CREDENTIALS_FILE: repoCredFile },
+        workspaceRoots: [],
+      }),
+    ).toThrowError(/inside the project workspace/);
+
+    // If user home actually has a .git marker, both getProtectedWorkspaceRoots and direct state checks fail closed
+    fs.mkdirSync(path.join(fakeHome, ".git"), { recursive: true });
+    expect(getProtectedWorkspaceRoots(fakeHome, rootOpts)).toEqual([path.resolve(fakeHome)]);
+    expect(() =>
+      writeCanonicalCredentials({
+        accountId: acct,
+        apiToken: tok,
+        stateDirectory: fakeStateDir,
+        workspaceRoots: [],
+      }),
+    ).toThrowError(/inside the project workspace/);
+  });
+
   it("SETUP-UNIT-02: TTY prompt masks API token with *, handles backspace/escape/Ctrl+C, and readBoundedStdin rejects overflow", async () => {
     const sampleAcct = ["acct", "tty", "1234567890abcdef"].join("_");
     const sampleTok = ["tok", "tty", "secret", "987654321"].join("_");

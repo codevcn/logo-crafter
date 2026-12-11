@@ -1,13 +1,13 @@
-; Logo Crafter v0.2.0 Windows Thin Installer (Inno Setup 6)
+; Logo Crafter v0.2.1 Windows Thin Installer (Inno Setup 6)
 ; Installs:
 ;   1. Pristine 10-file Agent Skill -> {app}\skill\logo-crafter\
 ;   2. LICENSE & THIRD-PARTY-NOTICES.md -> {app}\
 ;   3. @logo-crafter/cli via `npm.cmd install -g --prefix "{app}\cli" "{tmp}\logo-crafter-cli-<ver>.tgz" --omit=dev --no-audit --no-fund`
-;   4. User PATH entry ({app}\cli in HKCU\Environment\Path, without LOGOCRAFTER_CLI_BIN)
+;   4. User PATH entry (prepends {app}\cli to HKCU\Environment\Path, without LOGOCRAFTER_CLI_BIN)
 ;   5. Checked-by-default global AI Agent Skill copies (Codex CLI, Antigravity, Claude Code)
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 #ifndef RepoRoot
   #define RepoRoot "..\.."
@@ -117,13 +117,13 @@ Root: HKCU; Subkey: "Software\LogoCrafter\Installer"; ValueType: string; ValueNa
 Root: HKCU; Subkey: "Software\LogoCrafter\Installer"; ValueType: string; ValueName: "SkillPathClaude"; ValueData: "{code:GetUserProfileDir}\.claude\skills\logo-crafter"; Tasks: skill_claude; Flags: uninsdeletekey
 
 [Icons]
-Name: "{group}\Logo Crafter - Setup Cloudflare Credentials"; Filename: "{cmd}"; Parameters: "/k """"{app}\cli\logocrafter.cmd"" setup"""; Comment: "Configure optional Cloudflare Workers AI credentials and daily Neuron quota"
-Name: "{group}\Logo Crafter - Verify Installation"; Filename: "{cmd}"; Parameters: "/k ""node ""{app}\skill\logo-crafter\scripts\check-tool.mjs"" --mode local --json"""; Comment: "Verify Logo Crafter CLI and Skill readiness"
-Name: "{group}\Uninstall Logo Crafter"; Filename: "{uninstallexe}"
+Name: "{group}\Logo Crafter - Setup Cloudflare Credentials"; Filename: "{cmd}"; Parameters: "/k """"{app}\cli\logocrafter.cmd"" setup"""; WorkingDir: "{app}"; Comment: "Configure optional Cloudflare Workers AI credentials and daily Neuron quota"
+Name: "{group}\Logo Crafter - Verify Installation"; Filename: "{cmd}"; Parameters: "/k ""node ""{app}\skill\logo-crafter\scripts\check-tool.mjs"" --mode local --json"""; WorkingDir: "{app}"; Comment: "Verify Logo Crafter CLI and Skill readiness"
+Name: "{group}\Uninstall Logo Crafter"; Filename: "{uninstallexe}"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{cmd}"; Parameters: "/k ""node ""{app}\skill\logo-crafter\scripts\check-tool.mjs"" --mode local --json"""; Description: "Verify setup in terminal (node check-tool.mjs --mode local --json)"; Flags: postinstall nowait skipifsilent unchecked
-Filename: "{cmd}"; Parameters: "/k logocrafter setup"; Description: "Configure optional Cloudflare Workers AI credentials (logocrafter setup)"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{cmd}"; Parameters: "/k ""node ""{app}\skill\logo-crafter\scripts\check-tool.mjs"" --mode local --json"""; WorkingDir: "{app}"; Description: "Verify setup in terminal (node check-tool.mjs --mode local --json)"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{cmd}"; Parameters: "/k """"{app}\cli\logocrafter.cmd"" setup"""; WorkingDir: "{app}"; Description: "Configure optional Cloudflare Workers AI credentials (logocrafter setup)"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallDelete]
 ; Remove CLI prefix and Skill copy inside {app}; preserve {app} if user state (credentials.txt / ledger.json) exists
@@ -382,36 +382,89 @@ end;
 
 procedure AddDirToUserPath(const TargetDir: String);
 var
-  OldPath, NewPath: String;
+  OldPath, NewPath, NormTarget, T: String;
   Parts, CleanParts: TArrayOfString;
   Count, I: Integer;
-  T: String;
 begin
   OldPath := '';
   RegQueryStringValue(HKCU, 'Environment', 'Path', OldPath);
-  if PathStringContainsDir(OldPath, TargetDir) then begin
-    Log('User PATH already contains: ' + TargetDir);
-    Exit;
-  end;
+  NormTarget := NormalizePathEntry(TargetDir);
 
   Parts := StringSplit(OldPath, [';'], stExcludeEmpty);
   SetArrayLength(CleanParts, GetArrayLength(Parts) + 1);
-  Count := 0;
+  CleanParts[0] := TargetDir;
+  Count := 1;
   for I := 0 to GetArrayLength(Parts) - 1 do begin
     T := Trim(Parts[I]);
-    if T <> '' then begin
+    if (T <> '') and (NormalizePathEntry(T) <> NormTarget) then begin
       CleanParts[Count] := T;
       Count := Count + 1;
     end;
   end;
-  CleanParts[Count] := TargetDir;
-  Count := Count + 1;
   SetArrayLength(CleanParts, Count);
 
   NewPath := StringJoin(';', CleanParts);
+  if Trim(OldPath) = NewPath then begin
+    Log('User PATH already has target prepended: ' + TargetDir);
+    Exit;
+  end;
+
   if not RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath) then
     RaiseException('Failed to update HKCU\Environment\Path with ' + TargetDir);
-  Log('Added to HKCU\Environment\Path: ' + TargetDir);
+  Log('Prepended to HKCU\Environment\Path: ' + TargetDir);
+end;
+
+procedure WarnIfConflictingShimOnPath(const CliPrefixDir: String);
+var
+  CmdExe, NormCliDir, Line, LineDir, ConflictList, Msg: String;
+  ResultCode, I, J, ConflictCount: Integer;
+  WhereOut: TExecOutput;
+  SeenDirs: TArrayOfString;
+  AlreadySeen: Boolean;
+begin
+  CmdExe := ExpandConstant('{cmd}');
+  if not ExecAndCaptureOutput(CmdExe, '/d /c where.exe logocrafter 2>nul', '', SW_HIDE, ewWaitUntilTerminated, ResultCode, WhereOut) then
+    Exit;
+  if WhereOut.Error or (ResultCode <> 0) then
+    Exit;
+
+  NormCliDir := NormalizePathEntry(CliPrefixDir);
+  ConflictList := '';
+  ConflictCount := 0;
+  SetArrayLength(SeenDirs, 0);
+
+  for I := 0 to GetArrayLength(WhereOut.StdOut) - 1 do begin
+    Line := Trim(WhereOut.StdOut[I]);
+    if Line = '' then Continue;
+    LineDir := NormalizePathEntry(ExtractFileDir(Line));
+    if (LineDir <> '') and (LineDir <> NormCliDir) then begin
+      AlreadySeen := False;
+      for J := 0 to GetArrayLength(SeenDirs) - 1 do begin
+        if SeenDirs[J] = LineDir then begin
+          AlreadySeen := True;
+          Break;
+        end;
+      end;
+      if not AlreadySeen then begin
+        SetArrayLength(SeenDirs, GetArrayLength(SeenDirs) + 1);
+        SeenDirs[GetArrayLength(SeenDirs) - 1] := LineDir;
+        ConflictCount := ConflictCount + 1;
+        if ConflictCount <= 5 then
+          ConflictList := ConflictList + '  - ' + Line + #13#10;
+        Log('Detected conflicting logocrafter shim on PATH: ' + Line);
+      end;
+    end;
+  end;
+
+  if (ConflictCount > 0) and (not WizardSilent()) then begin
+    Msg :=
+      'Warning: Found another `logocrafter` shim on PATH outside this installer:' + #13#10 +
+      ConflictList + #13#10 +
+      'If that folder is on System PATH (such as C:\nvm4w\nodejs or another global npm prefix), Windows may run the older shim instead of:' + #13#10 +
+      '  ' + CliPrefixDir + '\logocrafter.cmd' + #13#10 + #13#10 +
+      'Recommended: run `npm uninstall -g @logo-crafter/cli` in a terminal to remove the older global shim.';
+    MsgBox(Msg, mbInformation, MB_OK);
+  end;
 end;
 
 procedure RemoveDirFromUserPath(const TargetDir: String);
@@ -548,8 +601,10 @@ begin
     // Clear prior task registry entries on upgrade so deselected tasks are not tracked for uninstall
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\LogoCrafter\Installer');
   end else if CurStep = ssPostInstall then begin
-    if CliInstalledAndVerified then
+    if CliInstalledAndVerified then begin
       AddDirToUserPath(ExpandConstant('{app}\cli'));
+      WarnIfConflictingShimOnPath(ExpandConstant('{app}\cli'));
+    end;
   end;
 end;
 
