@@ -1,4 +1,4 @@
-# License & Compliance Audit (`TASK-001` — C3)
+# License & Compliance Audit (`v0.2.0` Windows 11 `x64` & `TASK-001`–`TASK-006`)
 
 ## 1. Upstream Repository (`Nutlope/logocreator`)
 
@@ -53,21 +53,22 @@
 
 ---
 
-## 5. Full Dual-OS Production & Consumer Tree Audit (`TASK-006`, `D08`)
+## 5. `v0.2.0` Windows 11 (`x64`) Verified Production & Thin Installer Audit (`win32-x64`)
 
-Technical dependency and notice verification executed across **Windows 11 (`win32-x64`)** and **WSL2 Ubuntu Linux (`linux-x64`)** via [`scripts/audit-licenses.mjs`](../scripts/audit-licenses.mjs) (`0` unresolved license conflicts, `0` strong copyleft `GPL-2.0`/`GPL-3.0-only` inclusions; technical audit only, not formal legal certification):
+Technical dependency and notice verification for `v0.2.0` (`"os": ["win32"]`, `Node.js >= 22.12.0`) executed on **Windows 11 (`win32-x64`)** via [`scripts/audit-licenses.mjs`](../scripts/audit-licenses.mjs) (`0` unresolved license conflicts, `0` strong copyleft `GPL-2.0`/`GPL-3.0-only` inclusions; technical audit only, not formal legal certification). *(Because `v0.2.0` targets Windows-only release distribution, Linux license gates `*-linux.json`, `vo.linux`, and `crossOsNormalizedEquivalence` are dropped from final release verification; historical Dual-OS `v0.1.0` `TASK-006` records remain archived in `docs/reports/TASK-006-report.md`.)*
 
-- **First-Party Legal Files Materialized (`Copyright (c) 2026 Logo Crafter Contributors`, confirmed by Product Owner 2026-12-10):**
+- **First-Party Legal Files Materialized (`Copyright (c) 2026 Logo Crafter Contributors`):**
   - Root `LICENSE` (`MIT`) and root `THIRD-PARTY-NOTICES.md`
   - Package `packages/cli/LICENSE` (`MIT`) and `packages/cli/THIRD-PARTY-NOTICES.md` (included directly in `.tgz` alongside `README.md`)
-  - Skill archive `logo-crafter-skill-0.1.0.zip` root `LICENSE`, `README.md`, and `THIRD-PARTY-NOTICES.md` (keeping `logo-crafter/` core at exact `10` files)
+  - Skill archive `logo-crafter-skill-0.2.0.zip` root `LICENSE`, `README.md`, and `THIRD-PARTY-NOTICES.md` (keeping `logo-crafter/` core at exact `10` files)
+  - Windows Thin Installer `logo-crafter-setup-0.2.0-win-x64.exe` installs `LICENSE` and `THIRD-PARTY-NOTICES.md` to `{app}\` alongside `{app}\skill\logo-crafter\`
 - **Bundled Font Redistribution (`OFL-1.1`, Directly Shipped in CLI `.tgz`):**
-  - `assets/fonts/NotoSans-Regular.ttf`, `NotoSans-Bold.ttf`, and full `OFL.txt` (`Copyright 2022 The Noto Project Authors`, zero declared Reserved Font Names) verified bit-for-bit across both clean workspace builds and installed packages.
-- **Resolved Production Dependency Trees (`32` packages on Windows / `33` packages on Linux; `35` unique OS/version entries):**
+  - `assets/fonts/NotoSans-Regular.ttf`, `NotoSans-Bold.ttf`, and full `OFL.txt` (`Copyright 2022 The Noto Project Authors`, zero declared Reserved Font Names) verified bit-for-bit across workspace builds and isolated npm consumer installs.
+- **Resolved Windows 11 `x64` Production Dependency Tree (`32` packages total, `0` `devDependencies`):**
   - **Direct (`9`):** `sharp` (`Apache-2.0`), `commander@15.1.0` (`MIT`), `zod@4.6.7` (`MIT`), `imagetracerjs@1.2.6` (`Unlicense`), `@neplex/vectorizer@0.1.0` (`MIT`), `saxes@6.0.0` (`ISC`), `jszip@3.10.2` (`MIT` elected under `MIT OR GPL-3.0-or-later`), `pdf-lib@1.17.1` (`MIT`), `@pdf-lib/fontkit@1.1.1` (`MIT`).
-  - **Transitive Pure-JS (`MIT`/`Apache-2.0`/`ISC`/`0BSD`/`MIT AND Zlib`):** `@img/colour@1.1.0`, `@pdf-lib/standard-fonts@1.0.0`, `@pdf-lib/upng@1.0.1`, `commander@14.0.3` (transitive under `@neplex/vectorizer`), `detect-libc@2.1.2`, `semver@7.8.6`, `picocolors@1.1.1`, `pako@1.0.11`, `tslib@1.14.1`, `xmlchars@2.2.0`, `inherits@2.0.4`, `isarray@1.0.0` (license notice in `README.md`), `core-util-is@1.0.3`, `immediate@3.0.6`, `lie@3.3.0`, `process-nextick-args@2.0.1`, `readable-stream@2.3.8`, `safe-buffer@5.1.2`, `setimmediate@1.0.5`, `string_decoder@1.1.1`, `util-deprecate@1.0.2`. *(Transparently recorded: `saxes@6.0.0` and `@pdf-lib/fontkit@1.1.1` omit a standalone `LICENSE` file in upstream npm tarballs while declaring SPDX `ISC`/`MIT` in `package.json` and linking upstream repositories.)*
-  - **OS-Specific Native Optional Binaries (`installed-separately-by-npm`, NOT bundled in CLI `.tgz` or Skill `.zip`):**
-    * Windows: `@img/sharp-win32-x64@0.35.6` (`Apache-2.0 AND LGPL-3.0-or-later` — bundles prebuilt `libvips` native codecs listed in package `README.md` + `versions.json`), `@neplex/vectorizer-win32-x64-msvc@0.1.0` (`MIT`, inherits parent `@neplex/vectorizer` `LICENSE`).
-    * Linux: `@img/sharp-linux-x64@0.35.6` (`Apache-2.0`) + `@img/sharp-libvips-linux-x64@1.3.5` (`LGPL-3.0-or-later` — third-party C codec/libvips notices in `README.md` + `versions.json`), `@neplex/vectorizer-linux-x64-gnu@0.1.0` (`MIT`, inherits parent `LICENSE`).
-    * If any future release bundles native binaries directly instead of relying on separate npm resolution, corresponding-source/LGPL relinking and notice requirements must be audited independently.
-- **Consumer Lockfile Audits:** Clean `npm install` consumer trees and sanitized `consumer-package-lock-{windows,linux}.json` verify identical runtime license compliance without `devDependencies` (`@types/node`, `typescript`, `vitest`, `tsx`) leaking into runtime dependencies.
+  - **Transitive Pure-JS (`21` packages, `MIT`/`Apache-2.0`/`ISC`/`0BSD`/`MIT AND Zlib`):** `@img/colour@1.1.0`, `@pdf-lib/standard-fonts@1.0.0`, `@pdf-lib/upng@1.0.1`, `commander@14.0.3` (transitive under `@neplex/vectorizer`), `detect-libc@2.1.2`, `semver@7.8.6`, `picocolors@1.1.1`, `pako@1.0.11`, `tslib@1.14.1`, `xmlchars@2.2.0`, `inherits@2.0.4`, `isarray@1.0.0` (license notice in `README.md`), `core-util-is@1.0.3`, `immediate@3.0.6`, `lie@3.3.0`, `process-nextick-args@2.0.1`, `readable-stream@2.3.8`, `safe-buffer@5.1.2`, `setimmediate@1.0.5`, `string_decoder@1.1.1`, `util-deprecate@1.0.2`. *(Transparently recorded: `saxes@6.0.0` and `@pdf-lib/fontkit@1.1.1` omit a standalone `LICENSE` file in upstream npm tarballs while declaring SPDX `ISC`/`MIT` in `package.json` and linking upstream repositories.)*
+  - **Windows Native Optional Binaries (`2` packages, `installed-separately-by-npm`, NOT bundled in `.tgz`, `.zip`, or `.exe`):**
+    * `@img/sharp-win32-x64@0.35.6` (`Apache-2.0 AND LGPL-3.0-or-later` — bundles prebuilt `libvips` native codecs listed in package `README.md` + `versions.json`)
+    * `@neplex/vectorizer-win32-x64-msvc@0.1.0` (`MIT`, inherits parent `@neplex/vectorizer` `LICENSE`)
+    * **Method C Thin Installer (`logo-crafter-setup-0.2.0-win-x64.exe`) Boundary:** The Inno Setup `.exe` embeds **only** `logo-crafter-cli-0.2.0.tgz`, the `10`-file `skills/logo-crafter/` folder, `LICENSE`, and `THIRD-PARTY-NOTICES.md`. During installation, it delegates package resolution to `npm.cmd install -g --prefix "{app}\cli" "{tmp}\logo-crafter-cli-0.2.0.tgz" --omit=dev --no-audit --no-fund`, preserving the `installed-separately-by-npm` boundary without bundling `LGPL-3.0-or-later` `sharp`/`libvips` binaries directly inside the `.exe`. If any future standalone installer bundles native binaries directly instead of resolving via `npm`, corresponding-source/LGPL relinking and notice requirements must be audited independently.
+- **Consumer Lockfile Audits (`licenses/`):** Clean `npm install` Windows consumer trees (`production-dependencies-windows.json`, `consumer-dependencies-windows.json`) and sanitized `consumer-package-lock-windows.json` verify identical `32`-package runtime license compliance (`unresolvedCount: 0`) without `devDependencies` (`@types/node`, `typescript`, `vitest`, `tsx`) leaking into runtime dependencies.

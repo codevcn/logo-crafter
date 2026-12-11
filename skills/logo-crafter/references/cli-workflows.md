@@ -1,6 +1,6 @@
 # CLI Workflows & `check-tool.mjs` Contract Reference
 
-All Skill runtime interactions with `@logo-crafter/cli` (`v0.1.0`, binary `logocrafter`) MUST go through subprocess commands with `--json` using the exact invocation resolved by [`../scripts/check-tool.mjs`](../scripts/check-tool.mjs). Never import `packages/cli/src/` or `packages/cli/dist/` modules inside Skill scripts.
+All Skill runtime interactions with `@logo-crafter/cli` (`v0.2.0`, binary `logocrafter`, Windows 11 `x64` / `win32`) MUST go through subprocess commands with `--json` using the exact invocation resolved by [`../scripts/check-tool.mjs`](../scripts/check-tool.mjs). Never import `packages/cli/src/` or `packages/cli/dist/` modules inside Skill scripts.
 
 ## 1. Pre-Flight Helper Contract (`scripts/check-tool.mjs`)
 
@@ -12,27 +12,29 @@ All Skill runtime interactions with `@logo-crafter/cli` (`v0.1.0`, binary `logoc
   3. Verified co-located monorepo checkout (`../../../packages/cli/dist/index.js` resolved via `import.meta.url`, verified against root `package.json` `logo-crafter-monorepo`, `pnpm-workspace.yaml`, and `@logo-crafter/cli` `bin`)
   4. Bounded absolute `PATH` search (never resolves `.` or relative directories; on Windows, direct `.exe` or safe `@logo-crafter/cli` `package.json` entry adjacent to `.cmd` shim — never executes `.cmd`/`.bat` directly)
 - **Readiness Semantics (`null` = Not Checked):**
-  - `readiness.cliReady`: CLI reachable + Node `>=22.12.0` + valid v1 `capabilities` (canonical `major.minor.patch` version, exact 13 commands, `provider: "cloudflare"`)
+  - `readiness.cliReady`: CLI reachable + Node `>=22.12.0` + valid v1 `capabilities` (canonical `major.minor.patch` version, exact 14 commands, `provider: "cloudflare"`)
   - `readiness.localReady`: `cliReady` + `doctor.readiness.localProcessing === true` + `doctor.checks.vectorizers.imagetracer.ok === true`
   - `readiness.neplexReady`: `localReady` + `doctor.checks.vectorizers.neplex.ok === true`
   - `readiness.brandKitReady`: `localReady` + `doctor.readiness.brandKit === true` + explicit `doctor.checks.brandKit` (`fonts.ok && pdf.ok && zip.ok`) — note: when `ZIP_RUNTIME_UNAVAILABLE` warning is emitted with `fonts.ok && pdf.ok`, `favicon` and `brand-kit --no-zip` remain usable while full `--zip` kits fail closed
   - `readiness.aiReady`: `cliReady` + `doctor.readiness.aiInference === true` + `credentialsConfigured === true` + `ledgerInitialized === true` + `ledgerHealthy === true` + valid `quota.data.usage` (`quotaReadable === true`) (never infer AI readiness from `doctor.healthy` alone if `ledgerInitialized === false`)
 - **Helper Exit Codes (`0..5`, helper-specific):** `0` requested readiness met; `1` internal helper error; `2` invalid helper flags; `3` CLI unavailable/incompatible; `4` requested readiness not satisfied; `5` subprocess timeout, invalid JSON/envelope, or execution error.
 
-## 2. Public CLI Reference (13 Commands)
+## 2. Public CLI Reference (14 Commands)
 
 ### Global Rules
 - Always pass `--json` on every invocation to parse single-line/formatted JSON Envelope v1 (`schemaVersion: 1`, `success`, `command`, `data`, optional `usage`, `warnings`, or `error: { code, message, retryable, details }`).
-- Production CLI stores canonical ledger/config under OS user identity (`os.userInfo().homedir`) rather than arbitrary env overrides.
+- Production CLI stores canonical credentials (`credentials.txt`) and quota ledger (`ledger.json`) under OS user identity (`os.userInfo().homedir` -> `<UserHome>\AppData\Local\LogoCrafter\` on Windows 11 `x64`) rather than arbitrary env overrides.
+- User-facing Cloudflare onboarding uses a single canonical-store CLI flow: the user runs `logocrafter setup` directly in their own terminal (agents must **never** ask the user to paste API tokens/Account IDs into chat).
 - Artifacts never overwrite existing targets unless explicit `--overwrite` is supplied (and `--input` cannot overlap `--output`).
 
 ### System & Readiness Commands
 
 | Command | Mode | Key Flags & Rules |
 |---|---|---|
-| `init` | Local write | `--daily-limit <neurons>` (`1..5000`, default `5000`), `--dry-run`, `--json` (`--overwrite` unsupported; requires user authorization) |
+| `setup` | Local write (+ opt auth ping) | `--stdin` (read JSON or `KEY=VALUE` via stdin), `--skip-verify` (skip `0`-Neuron `verifyAuth()` check before saving), `--daily-limit <neurons>` (`1..5000`, default `5000`), `--clear` (remove canonical-store `credentials.txt` without touching `ledger.json`), `--json`. Interactive TTY prompts on `stderr` for Account ID and `*`-masked API Token; **rejects** `--api-token`, `--account-id`, or unknown flags fail-closed (Exit `2` `INVALID_INPUT`) and fails closed on non-TTY without `--stdin`/`--clear` (Exit `2` `INVALID_INPUT`) or in-repo state dir (Exit `3` `FORBIDDEN_IN_REPO_CREDENTIALS`). Writes `<stateDir>/credentials.txt` atomically (`0o600`) and auto-initializes `ledger.json` only if uninitialized (preserving any existing ledger untouched). Never echoes raw Account ID or API Token to stdout/stderr/JSON. `data` on save: `{ configured: true, cleared: false, source: "canonical-store", verified, ledgerInitialized: true, ledgerAlreadyInitialized, dailyLimit, stateDir }`; on `--clear`: `{ configured: false, cleared: true, removed, source: "canonical-store", verified: false, ledgerInitialized, ledgerAlreadyInitialized, stateDir }`. |
+| `init` | Local write | `--daily-limit <neurons>` (`1..5000`, default `5000`), `--dry-run`, `--json` (`--overwrite` unsupported; requires user authorization; fails `ALREADY_INITIALIZED` if ledger/sentinel exists) |
 | `doctor` | Offline (opt `--check-auth`) | `--check-auth` (user-initiated auth verify, `0` Neurons), `--json` |
-| `capabilities` | Offline | `--json` (returns version, Node min, limits, enums, 13 `implementedCommands`) |
+| `capabilities` | Offline | `--json` (returns version, Node min, limits, enums, 14 `implementedCommands`) |
 | `quota` | Offline | `--task-id <id>` (optional per-task totals), `--json` (requires initialized ledger) |
 
 ### Inspection & AI Inference Commands
@@ -61,7 +63,7 @@ All Skill runtime interactions with `@logo-crafter/cli` (`v0.1.0`, binary `logoc
 - **CLI Exit Codes:**
   - `0`: Success
   - `1`: Internal / I/O / runtime dependency failure (`INTERNAL_ERROR`, `IO_ERROR`)
-  - `2`: Invalid usage / invalid SVG/raster bounds / file exists without `--overwrite` (`INVALID_INPUT`, `FILE_EXISTS`, `FILE_NOT_FOUND`, `ALREADY_INITIALIZED`)
+  - `2`: Invalid usage / invalid flags (`--api-token`, `--account-id`, non-TTY `setup` without `--stdin`/`--clear`, placeholder credential values) / invalid SVG/raster bounds / file exists without `--overwrite` (`INVALID_INPUT`, `FILE_EXISTS`, `FILE_NOT_FOUND`, `ALREADY_INITIALIZED`)
   - `3`: Credentials or auth failure (`MISSING_CREDENTIALS`, `AUTH_FAILED`, `FORBIDDEN_IN_REPO_CREDENTIALS`)
   - `4`: Quota / rate-limit / lock / corrupt ledger (`BUDGET_EXHAUSTED`, `RATE_LIMITED`, `BUDGET_LEDGER_CORRUPT`, `BUDGET_LOCK_TIMEOUT`)
   - `5`: Timeout, network, malformed API response, or malformed decoded image (`TIMEOUT`, `NETWORK_ERROR`, `API_ERROR`, `MALFORMED_RESPONSE`, `MALFORMED_IMAGE`) — check `details.completedOutputs` and `details.accountingUncertain`; **never** auto-retry!
@@ -72,6 +74,13 @@ All Skill runtime interactions with `@logo-crafter/cli` (`v0.1.0`, binary `logoc
 # 1. Pre-flight check (local default, then AI readiness when inference is needed)
 node skills/logo-crafter/scripts/check-tool.mjs --mode local --json
 node skills/logo-crafter/scripts/check-tool.mjs --mode ai --json
+
+# 1b. If AI readiness is false because credentials/ledger are not configured yet, ask the user
+# to run `logocrafter setup` directly in their own terminal (never paste tokens into chat), then re-run --mode ai:
+#   logocrafter setup
+# Or non-interactive stdin / JSON / clear examples:
+logocrafter setup --daily-limit 5000 --json
+logocrafter setup --clear --json
 
 # 2. Save sanitized prompt to ./brief-prompt.txt, preview exact plan & cost with --dry-run (reads data.plannedOutputs -> ./out/round-1/concept-01.png..concept-03.png)
 logocrafter generate --task-id brand-fox-01 --round 1 --prompt-file ./brief-prompt.txt --width 1024 --height 1024 --count 3 --output ./out/round-1 --dry-run --json

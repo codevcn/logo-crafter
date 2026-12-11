@@ -1,4 +1,4 @@
-# Quota & Free-First Policy (`TASK-002` Production & `TASK-001` Baseline)
+# Quota & Free-First Policy (`v0.2.0` Production & `TASK-001` Baseline)
 
 ## 1. Cloudflare Workers AI Pricing & Free Tier
 
@@ -15,8 +15,8 @@
 
 ## 2. Production Four-Tier Authoritative Ledger & Hard Atomic Rules
 
-1. **One Authoritative Transactional Ledger (`A13`, `A03`, `A04`, `TASK-002`):**
-   - Consolidates all 4 tiers inside **one single authoritative OS-user-immutable JSON ledger file** resolved from `os.userInfo().homedir` (`AppData/Local/LogoCrafter/ledger.json` on Windows, `.local/state/logo-crafter/ledger.json` on Linux, `Library/Application Support/LogoCrafter/ledger.json` on macOS), ignoring invocation env vars (`LOCALAPPDATA`, `XDG_STATE_HOME`, `HOME`, `USERPROFILE`, `LOGOCRAFTER_STATE_DIR`), guarded by `ledger.json.lock` and creation sentinel `ledger.json.init`.
+1. **One Authoritative Transactional Ledger (`A13`, `A03`, `A04`, `TASK-002`, `v0.2.0`):**
+   - Consolidates all 4 tiers inside **one single authoritative OS-user-immutable JSON ledger file** resolved from `os.userInfo().homedir` (`<UserHome>\AppData\Local\LogoCrafter\ledger.json` on Windows 11 `x64`, `os: ["win32"]` target in `v0.2.0`), ignoring invocation env vars (`LOCALAPPDATA`, `XDG_STATE_HOME`, `HOME`, `USERPROFILE`, `LOGOCRAFTER_STATE_DIR`), guarded by `ledger.json.lock` and creation sentinel `ledger.json.init`.
    - **Four-Tier Caps:**
      - **Tier 1 (Request):** Validates dimensions (`256..1920`), reference count (`0..4`, `<= 512×512`), `seed + count - 1 <= MAX_SEED`, and `<= 438.28 Neurons` (`43,828 centiNeurons`). `--count 3` consumes **3 separate inference reservations**, not 1.
      - **Tier 2 (Round):** Default `maxRequestsPerRound = 3` and `maxNeuronsPerRound = 1,314.84` (`131,484 centiNeurons`), counting success, failed, and unresolved reservations.
@@ -33,7 +33,7 @@
    - Every dispatched inference call — including `success`, HTTP `401`/`403`/`429`, `API_ERROR`, timeouts, stream aborts, malformed images, post-inference file write failures, and `crashed_unresolved` — retains **100% of `reservedNeurons` and 1 request** permanently. No `rejected_no_charge`, and no automatic inference retries inside `TASK-002`.
 5. **Fail-Closed Validation & Role Separation (`A09`, `A13`, `O14`):**
    - Semantic validator enforces integer centiNeuron sums, unique IDs, bijective `status`/`outcome` pairs, and minimum tile floors (`BUDGET_LEDGER_CORRUPT`). Missing ledger after `.init` fails closed (`BUDGET_LEDGER_CORRUPT`).
-   - Production CLI NEVER exposes PoC `--init-ledger` or `allowInitialBootstrap`; `logocrafter init` fails `ALREADY_INITIALIZED` on existing stores, and `logocrafter quota` is strictly read-only (`--dry-run` is advisory only).
+   - Production CLI NEVER exposes PoC `--init-ledger` or `allowInitialBootstrap`; `logocrafter init` fails `ALREADY_INITIALIZED` on existing stores, `logocrafter setup` auto-initializes `ledger.json` ONLY when uninitialized (preserving any existing ledger untouched, and `--clear` removes only `credentials.txt`), and `logocrafter quota` is strictly read-only (`--dry-run` is advisory only).
 6. **Three-Way Usage Transparency & Threat Model (`R08`, `O04`, `O06`, `O16`):**
    - Reports `estimatedUsage`, `localTrackedUsage`, and `providerReportedUsage` (`null` under scoped token). When ledger reads/persists fail after confirmed PNG output publication (`A08`), emits `accountingUncertain: true` and `completedOutputs` without fabricating fake `usage`.
    - Local UTC accounting depends on the host OS clock; clock anomalies/rollovers between reservation and dispatch are handled fail-closed (`BUDGET_EXHAUSTED` / `crashed_unresolved`). Canonical state identity is strictly OS-user-bound (`os.userInfo().homedir`), so distinct Windows and WSL2/Linux user environments keep independent local ledgers and do not aggregate external Cloudflare usage or other OS identities (`O04`).

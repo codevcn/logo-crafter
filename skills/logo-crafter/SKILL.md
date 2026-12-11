@@ -2,9 +2,9 @@
 name: logo-crafter
 description: "Design, generate, refine, evaluate, and integrate logos, SVG assets, favicons, and complete brand kits using the Logo Crafter CLI. Use when creating or updating visual identities, application icons, website branding, or reusable brand assets."
 license: MIT
-compatibility: "Requires Node.js >=22.12.0 and a compatible Logo Crafter CLI. Local processing works offline; AI inference requires user authorization and configured Cloudflare Workers AI access."
+compatibility: "Requires Node.js >=22.12.0 on Windows 11 x64 and a compatible Logo Crafter CLI (v0.2.0). Local processing works offline; AI inference requires user authorization and configured Cloudflare Workers AI access."
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Logo Crafter Skill
@@ -25,7 +25,8 @@ Before running any Logo Crafter command, run [`scripts/check-tool.mjs`](scripts/
 Reuse the **exact** `cli.invocation` (`executable` + `prefixArgs`) returned by `check-tool.mjs` for every subsequent CLI call in the session so discovery and execution cannot diverge.
 
 - Require `readiness.localReady === true` for local image work (`brandKitReady` for full Brand Kit; note `favicon` and `brand-kit --no-zip` work even without `jszip` when fonts & PDF are available, and `imagetracer` works when `neplexReady === false`).
-- Require `readiness.aiReady === true` (which enforces `credentialsConfigured`, `ledgerInitialized`, `ledgerHealthy`, and `quotaReadable`) before AI inference. If `ledgerInitialized === false`, explain how to initialize with `logocrafter init` (`User-authorized setup`) rather than inferring blindly.
+- Require `readiness.aiReady === true` (which enforces `credentialsConfigured`, `ledgerInitialized`, `ledgerHealthy`, and `quotaReadable`) before AI inference.
+- **Cloudflare Workers AI Setup (`credentialsConfigured === false` or `ledgerInitialized === false`):** **NEVER** ask the user to paste Cloudflare API tokens or Account IDs into chat, and never pass secrets in CLI arguments. Instruct the user to run `logocrafter setup` directly in their own terminal (which securely prompts for Account ID + masked API Token, verifies auth if desired, writes `<UserHome>\AppData\Local\LogoCrafter\credentials.txt`, and auto-initializes the quota ledger on first setup), then re-verify readiness with `node scripts/check-tool.mjs --mode ai --json`. (If credentials are already configured externally and only `ledgerInitialized === false`, obtain explicit user authorization before running `logocrafter init`.)
 
 ## Reference Library (Load On Demand Only)
 
@@ -48,7 +49,7 @@ Read only the specific reference needed for the current task (never bulk-load al
 2. **Explicit Approval Before AI Inference (`generate` / `edit`):**
    - Run CLI `--dry-run --json` using the exact planned `--prompt`/`--prompt-file`, dimensions, `--count`, `--round`, `--task-id`, and approved `--input` reference images to obtain `estimatedBatchNeurons` and `plannedOutputs`. Never fabricate estimates with custom math.
    - Present a clear plan (`assets/design-brief-template.md`): `task-id`, concepts (`1..3` for `generate` yielding `concept-01.png..`; `edit` outputs `1` PNG and has **no `--count`**), approved reference images (only user-approved rasters may be uploaded to Cloudflare), per-request and maximum cumulative Neuron ceiling, labeled *"Local estimate · Not billing or provider-reported usage"*.
-   - Wait for explicit user authorization before running live inference or `init`. Live `generate`/`edit` must match the approved `--dry-run` scope; re-preview and confirm if prompt, references, dimensions, count, or cumulative Neuron ceiling changes.
+   - Wait for explicit user authorization before running live inference, `setup`, or `init`. Live `generate`/`edit` must match the approved `--dry-run` scope; re-preview and confirm if prompt, references, dimensions, count, or cumulative Neuron ceiling changes.
 3. **Stable Task ID & Conservative Failure Handling:**
    - Reuse one stable `--task-id` across rounds of the same design objective (`^[a-z0-9][a-z0-9_-]{1,47}$`).
    - **Never** rotate `--task-id` to bypass limits, reset ledgers, raise quota ceilings, or automatically retry after `TIMEOUT`, `NETWORK_ERROR`, `API_ERROR`, or partial batch errors. Report any `completedOutputs` and `accountingUncertain` state cleanly and ask the user.
