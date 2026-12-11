@@ -83,6 +83,28 @@ export const InitCommandInputSchema = z.object({
   dryRun: z.boolean().default(false),
 });
 
+export const SetupCommandInputSchema = z
+  .object({
+    stdin: z.boolean().default(false),
+    skipVerify: z.boolean().default(false),
+    dailyLimitNeurons: z.number().int().min(1).max(5_000).default(5_000),
+    clear: z.boolean().default(false),
+  })
+  .superRefine((val, ctx) => {
+    if (val.clear && val.stdin) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Cannot combine --clear with --stdin.",
+      });
+    }
+    if (val.clear && val.skipVerify) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Cannot combine --clear with --skip-verify.",
+      });
+    }
+  });
+
 export const GenerateCommandInputSchema = z
   .object({
     taskId: TaskIdSchema,

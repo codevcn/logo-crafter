@@ -54,10 +54,10 @@ function tokenizeShellLine(line: string): string[] {
 }
 
 describe("TASK-005 CLI Contract Parity & Executable Doc Guard", () => {
-  it("SKILL-PARITY-01: enforces exact 13 commands, flags, enums, exit codes, and zero internal CLI/PoC runtime imports in skills/logo-crafter", () => {
+  it("SKILL-PARITY-01: enforces exact 14 commands, flags, enums, exit codes, and zero internal CLI/PoC runtime imports in skills/logo-crafter", () => {
     const capData = runCapabilitiesService();
     expect(capData.implementedCommands).toEqual([...IMPLEMENTED_COMMANDS]);
-    expect(capData.implementedCommands).toHaveLength(13);
+    expect(capData.implementedCommands).toHaveLength(14);
 
     const dummyApp = createApplication({ stateDirectory: os.tmpdir() });
     const program = buildCliProgram(dummyApp, () => {});
@@ -79,7 +79,7 @@ describe("TASK-005 CLI Contract Parity & Executable Doc Guard", () => {
       optionMap.set(cmd.name(), flags);
     }
 
-    // Ensure all 13 commands are documented inside cli-workflows.md
+    // Ensure all 14 commands are documented inside cli-workflows.md
     const cliWorkflows = fs.readFileSync(
       path.join(skillRoot, "references", "cli-workflows.md"),
       "utf8",
@@ -254,7 +254,11 @@ describe("TASK-005 CLI Contract Parity & Executable Doc Guard", () => {
 
     const cap = await execDryRun(["capabilities"]);
     expect(cap.exitCode).toBe(0);
-    expect(cap.json.data.implementedCommands).toHaveLength(13);
+    expect(cap.json.data.implementedCommands).toHaveLength(14);
+
+    const setupHelp = await execDryRun(["setup", "--help"]);
+    expect(setupHelp.exitCode).toBe(0);
+    expect(setupHelp.json.data.command).toBe("setup");
 
     const insp = await execDryRun(["inspect", "--input", samplePng]);
     expect(insp.exitCode).toBe(0);

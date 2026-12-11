@@ -104,6 +104,139 @@ export function resolveCanonicalStateDir(
   return pathApi.join(baseHome, ".local", "state", "logo-crafter");
 }
 
+function normalizeWorkspaceRoots(forbiddenRoots: readonly string[]): string[] {
+  const normalizedRoots: string[] = [];
+  for (const root of forbiddenRoots) {
+    try {
+      normalizedRoots.push(path.resolve(root));
+      try {
+        normalizedRoots.push(fs.realpathSync(root));
+      } catch {
+        // Keep resolved root even if realpath fails
+      }
+    } catch {
+      // Skip invalid root
+    }
+  }
+  return normalizedRoots;
+}
+
+function tryLstatPath(targetPath: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return null;
+    }
+    throw new AppError("IO_ERROR", "Credentials path metadata could not be inspected.");
+  }
+}
+
+function resolveAnySymlinkOrRealTarget(targetPath: string): string | null {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    try {
+      const linkTarget = fs.readlinkSync(targetPath);
+      return path.resolve(path.dirname(targetPath), linkTarget);
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * Validate that a canonical state directory and credentials target path (including any existing
+ * symlinks, junctions, or ancestor segments) resolve strictly outside every protected workspace root.
+ */
+export function assertExternalDirOutsideRepo(
+  stateDir: string,
+  forbiddenRoots: readonly string[],
+  fileName = "credentials.txt",
+): { resolvedDir: string; resolvedFile: string } {
+  let resolvedDir: string;
+  let resolvedFile: string;
+  try {
+    resolvedDir = path.resolve(stateDir);
+    resolvedFile = path.join(resolvedDir, fileName);
+  } catch {
+    throw new AppError("IO_ERROR", "Credentials directory path could not be resolved.");
+  }
+
+  const normalizedRoots = normalizeWorkspaceRoots(forbiddenRoots);
+  for (const root of normalizedRoots) {
+    if (isPathInsideDir(resolvedDir, root) || isPathInsideDir(resolvedFile, root)) {
+      throw new AppError(
+        "FORBIDDEN_IN_REPO_CREDENTIALS",
+        "Credentials files must not reside inside the project workspace.",
+      );
+    }
+  }
+
+  const fileLstat = tryLstatPath(resolvedFile);
+  if (fileLstat) {
+    const fileTarget = resolveAnySymlinkOrRealTarget(resolvedFile);
+    if (fileTarget && normalizedRoots.some((root) => isPathInsideDir(fileTarget, root))) {
+      throw new AppError(
+        "FORBIDDEN_IN_REPO_CREDENTIALS",
+        "Credentials symlink or junction target resolves inside the project workspace.",
+      );
+    }
+    if (fileLstat.isSymbolicLink()) {
+      throw new AppError(
+        "FORBIDDEN_IN_REPO_CREDENTIALS",
+        "Credentials file path must not be a symbolic link or junction.",
+      );
+    }
+    if (!fileLstat.isFile()) {
+      throw new AppError("IO_ERROR", "Credentials path must refer to a regular file.");
+    }
+  }
+
+  const dirLstat = tryLstatPath(resolvedDir);
+  if (dirLstat) {
+    const dirTarget = resolveAnySymlinkOrRealTarget(resolvedDir);
+    if (dirTarget && normalizedRoots.some((root) => isPathInsideDir(dirTarget, root))) {
+      throw new AppError(
+        "FORBIDDEN_IN_REPO_CREDENTIALS",
+        "Credentials directory symlink or junction resolves inside the project workspace.",
+      );
+    }
+    if (dirLstat.isSymbolicLink()) {
+      throw new AppError(
+        "FORBIDDEN_IN_REPO_CREDENTIALS",
+        "Credentials directory path must not be a symbolic link or junction.",
+      );
+    }
+    if (!dirLstat.isDirectory()) {
+      throw new AppError("IO_ERROR", "Credentials state directory path must be a directory.");
+    }
+  }
+
+  let cursor = path.dirname(resolvedDir);
+  for (;;) {
+    const ancLstat = tryLstatPath(cursor);
+    if (ancLstat) {
+      const ancTarget = resolveAnySymlinkOrRealTarget(cursor);
+      if (ancTarget && normalizedRoots.some((root) => isPathInsideDir(ancTarget, root))) {
+        throw new AppError(
+          "FORBIDDEN_IN_REPO_CREDENTIALS",
+          "Credentials directory ancestor resolves inside the project workspace.",
+        );
+      }
+      if (!ancLstat.isDirectory()) {
+        throw new AppError("IO_ERROR", "Credentials state directory ancestor must be a directory.");
+      }
+      break;
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+
+  return { resolvedDir, resolvedFile };
+}
+
 /**
  * Validate that a target file path and its resolved symlink/junction realpath live
  * strictly outside every protected workspace directory.
@@ -122,19 +255,7 @@ export function assertExternalFileOutsideRepo(
     );
   }
 
-  const normalizedRoots: string[] = [];
-  for (const root of forbiddenRoots) {
-    try {
-      normalizedRoots.push(path.resolve(root));
-      try {
-        normalizedRoots.push(fs.realpathSync(root));
-      } catch {
-        // Keep resolved root even if realpath fails
-      }
-    } catch {
-      // Skip invalid root
-    }
-  }
+  const normalizedRoots = normalizeWorkspaceRoots(forbiddenRoots);
 
   for (const root of normalizedRoots) {
     if (isPathInsideDir(resolvedCandidate, root)) {

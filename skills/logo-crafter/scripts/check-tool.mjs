@@ -12,6 +12,7 @@ const MIN_NODE_MINOR = 12;
 
 const EXPECTED_COMMANDS = Object.freeze([
   "init",
+  "setup",
   "doctor",
   "capabilities",
   "quota",
@@ -58,7 +59,7 @@ const STATIC_DIAGNOSTICS = Object.freeze({
   CLI_NOT_FOUND: "Unable to locate a compatible Logo Crafter CLI executable or entry point.",
   EXPLICIT_CLI_INVALID: "The provided --cli-path or LOGOCRAFTER_CLI_BIN target is missing, inaccessible, or unsupported.",
   UNSUPPORTED_SHIM_LAYOUT: "Windows .cmd/.bat shims are not executed directly and no trusted @logo-crafter/cli entry was found adjacent to the shim. Pass --cli-path <path-to-index.js>.",
-  CLI_INCOMPATIBLE: "The resolved Logo Crafter CLI failed schema v1, Node version, or 13-command compatibility checks.",
+  CLI_INCOMPATIBLE: "The resolved Logo Crafter CLI failed schema v1, Node version, or 14-command compatibility checks.",
   SUBPROCESS_TIMEOUT: "CLI subprocess exceeded the bounded execution timeout.",
   SUBPROCESS_SIGNALLED: "CLI subprocess terminated abnormally via OS signal.",
   SUBPROCESS_OUTPUT_EXCEEDED: "CLI subprocess output exceeded bounded stdout/stderr buffer limits.",
@@ -69,7 +70,7 @@ const STATIC_DIAGNOSTICS = Object.freeze({
   SUBPROCESS_EXEC_FAILED: "CLI subprocess failed to start or exited unexpectedly.",
   LOCAL_PROCESSING_NOT_READY: "CLI reported local processing dependencies are not ready.",
   CREDENTIALS_NOT_CONFIGURED: "Cloudflare Workers AI credentials are not configured cleanly for AI inference.",
-  LEDGER_NOT_INITIALIZED: "Canonical local quota ledger is not initialized yet. Run `logocrafter init` before AI inference.",
+  LEDGER_NOT_INITIALIZED: "Canonical local quota ledger is not initialized yet. Run `logocrafter setup` (or `logocrafter init`) before AI inference.",
   LEDGER_CORRUPT: "Canonical local quota ledger reported an unhealthy or corrupted state.",
   QUOTA_READ_FAILED: "Read-only CLI quota inspection failed.",
   AI_NOT_READY: "CLI AI inference prerequisites are not satisfied.",

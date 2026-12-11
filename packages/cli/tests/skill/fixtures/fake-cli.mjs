@@ -90,11 +90,11 @@ if (mode === "stall") {
         success: true,
         command: "capabilities",
         data: {
-          version: "0.1.0",
+          version: "0.2.0",
           nodeRequired: ">=22.12.0",
           provider: "cloudflare",
           implementedCommands: [
-            "init", "doctor", "capabilities", "quota", "inspect",
+            "init", "setup", "doctor", "capabilities", "quota", "inspect",
             "generate", "edit", "remove-bg", "resize", "palette",
             "vectorize", "favicon", "brand-kit",
           ],
@@ -143,7 +143,7 @@ if (mode === "stall") {
   process.exit(3);
 } else {
   const impl = [
-    "init", "doctor", "capabilities", "quota", "inspect",
+    "init", "setup", "doctor", "capabilities", "quota", "inspect",
     "generate", "edit", "remove-bg", "resize", "palette",
     "vectorize", "favicon", "brand-kit",
   ];
@@ -151,8 +151,14 @@ if (mode === "stall") {
   if (cmd === "capabilities" && wantsJson) {
     const versionStr =
       mode === "version-suffix-secret"
-        ? `0.1.0-${process.env.FAKE_SYNTH_SECRET ?? "SYNTHETICSECRET"}`
-        : "0.1.0";
+        ? `0.2.0-${process.env.FAKE_SYNTH_SECRET ?? "SYNTHETICSECRET"}`
+        : "0.2.0";
+    const reportedImpl =
+      mode === "missing-cmd"
+        ? impl.slice(0, 5)
+        : mode === "legacy-13-cmd"
+          ? impl.filter((c) => c !== "setup")
+          : impl;
     process.stdout.write(
       JSON.stringify({
         schemaVersion: 1,
@@ -162,7 +168,7 @@ if (mode === "stall") {
           version: versionStr,
           nodeRequired: mode === "bad-node-req" ? ">=99.0.0" : ">=22.12.0",
           provider: "cloudflare",
-          implementedCommands: mode === "missing-cmd" ? impl.slice(0, 5) : impl,
+          implementedCommands: reportedImpl,
         },
       }) + "\n",
     );

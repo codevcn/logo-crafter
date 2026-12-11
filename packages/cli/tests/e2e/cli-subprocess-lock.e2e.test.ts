@@ -70,6 +70,36 @@ function runIsolatedSubprocess(
   );
 }
 
+function runIsolatedSubprocessWithStdin(
+  stateDir: string,
+  args: string[],
+  stdinText: string,
+  envOverrides: NodeJS.ProcessEnv = {},
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      ["--import", offlineGuardUrl, "--import", "tsx", isolatedRunnerPath, "--state-dir", stateDir, "--", ...args],
+      {
+        cwd: pkgRoot,
+        env: { ...process.env, ...envOverrides },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => {
+      stdout += d.toString("utf8");
+    });
+    child.stderr.on("data", (d) => {
+      stderr += d.toString("utf8");
+    });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(stdinText, "utf8");
+  });
+}
+
 function runInlineTsxWorker(
   scriptCode: string,
   onStdoutChunk?: (chunk: string) => void,
@@ -128,6 +158,7 @@ describe("Stage 5 & 6 Subprocess E2E Tests: Compiled CLI Binary, Canonical State
     expect(verJsonRes.code).toBe(0);
     expect(verJsonRes.stderr).toBe("");
     expect(JSON.parse(verJsonRes.stdout).success).toBe(true);
+    expect(JSON.parse(verJsonRes.stdout).data.version).toBe("0.2.0");
 
     const subHelpJson = await runCompiledSubprocess(["generate", "--help", "--json"], noCredEnv);
     expect(subHelpJson.code).toBe(0);
@@ -148,6 +179,7 @@ describe("Stage 5 & 6 Subprocess E2E Tests: Compiled CLI Binary, Canonical State
     const caps = JSON.parse(capsRes.stdout);
     expect(caps.data.implementedCommands).toEqual([
       "init",
+      "setup",
       "doctor",
       "capabilities",
       "quota",
@@ -1117,5 +1149,104 @@ setInterval(() => { void child.pid; }, 1000);
     expect(parsedErr.error?.code).toBe("TIMEOUT");
     expect(fs.existsSync(timeoutOutDir)).toBe(false);
     expect(fs.readdirSync(workDir).filter((n) => n.includes(".logo-crafter"))).toEqual([]);
+  }, 45_000);
+
+  it("SETUP-E2E-01: runs subprocess setup --stdin --skip-verify, preserves existing ledger, clears cleanly, and rejects --api-token flags", async () => {
+    const setupStateDir = makeTempDir("lc-e2e-setup-");
+    const acctKey = ["CLOUDFLARE", "ACCOUNT", "ID"].join("_");
+    const tokKey = ["CLOUDFLARE", "API", "TOKEN"].join("_");
+    const e2eAcct = ["acct", "e2e", "setup", "12345678"].join("_");
+    const e2eTok = ["tok", "e2e", "setup", "secret1234"].join("_");
+    const e2eTok2 = ["tok", "e2e", "setup", "updated567"].join("_");
+
+    const noCredEnv: NodeJS.ProcessEnv = {
+      [acctKey]: "",
+      [tokKey]: "",
+      LOGO_CRAFTER_CLOUDFLARE_ACCOUNT_ID: "",
+      LOGO_CRAFTER_CLOUDFLARE_API_TOKEN: "",
+      LOGO_CRAFTER_CREDENTIALS_FILE: "",
+    };
+
+    // 1. Non-TTY setup without --stdin/--clear fails closed immediately (Exit 2)
+    const nonTtyRes = await runIsolatedSubprocess(setupStateDir, ["setup", "--json"], noCredEnv);
+    expect(nonTtyRes.code).toBe(2);
+    expect(JSON.parse(nonTtyRes.stdout).error.code).toBe("INVALID_INPUT");
+
+    // 2. Reject --api-token & --account-id flags without echoing secrets
+    const badFlagRes = await runCompiledSubprocess(
+      ["setup", "--api-token", e2eTok, "--json"],
+      noCredEnv,
+    );
+    expect(badFlagRes.code).toBe(2);
+    expect(badFlagRes.stdout).not.toContain(e2eTok);
+    expect(badFlagRes.stderr).not.toContain(e2eTok);
+
+    // 3. First-time setup --stdin --skip-verify --daily-limit 4200 writes credentials.txt and auto-inits ledger
+    const setupRes = await runIsolatedSubprocessWithStdin(
+      setupStateDir,
+      ["setup", "--stdin", "--skip-verify", "--daily-limit", "4200", "--json"],
+      `${acctKey}=${e2eAcct}\n${tokKey}=${e2eTok}\n`,
+      noCredEnv,
+    );
+    expect(setupRes.code).toBe(0);
+    expect(setupRes.stderr).toBe("");
+    expect(setupRes.stdout).not.toContain(e2eAcct);
+    expect(setupRes.stdout).not.toContain(e2eTok);
+    const setupJson = JSON.parse(setupRes.stdout);
+    expect(setupJson.data).toEqual({
+      configured: true,
+      cleared: false,
+      source: "canonical-store",
+      verified: false,
+      ledgerInitialized: true,
+      ledgerAlreadyInitialized: false,
+      dailyLimit: 4200,
+      stateDir: setupStateDir,
+    });
+
+    // 4. doctor --json detects canonical-store & initialized 4200-Neuron ledger
+    const docRes = await runIsolatedSubprocess(setupStateDir, ["doctor", "--json"], noCredEnv);
+    expect(docRes.code).toBe(0);
+    const docJson = JSON.parse(docRes.stdout);
+    expect(docJson.data.readiness.aiInference).toBe(true);
+    expect(docJson.data.checks.credentials).toEqual({
+      ok: true,
+      source: "canonical-store",
+      errorCode: null,
+    });
+    expect(docJson.data.checks.ledger.initialized).toBe(true);
+
+    // 5. Re-running setup --stdin updates credentials while preserving existing 4200-Neuron ledger
+    const ledgerPath = path.join(setupStateDir, "ledger.json");
+    const ledgerBefore = fs.readFileSync(ledgerPath, "utf8");
+    const setupAgain = await runIsolatedSubprocessWithStdin(
+      setupStateDir,
+      ["setup", "--stdin", "--skip-verify", "--daily-limit", "5000", "--json"],
+      JSON.stringify({ accountId: e2eAcct, apiToken: e2eTok2 }),
+      noCredEnv,
+    );
+    expect(setupAgain.code).toBe(0);
+    const setupAgainJson = JSON.parse(setupAgain.stdout);
+    expect(setupAgainJson.data.ledgerAlreadyInitialized).toBe(true);
+    expect(setupAgainJson.data.dailyLimit).toBe(4200);
+    expect(fs.readFileSync(ledgerPath, "utf8")).toBe(ledgerBefore);
+    expect(fs.readFileSync(path.join(setupStateDir, "credentials.txt"), "utf8")).toContain(e2eTok2);
+
+    // 6. --clear removes credentials.txt while preserving ledger.json
+    const clearRes = await runIsolatedSubprocess(setupStateDir, ["setup", "--clear", "--json"], noCredEnv);
+    expect(clearRes.code).toBe(0);
+    const clearJson = JSON.parse(clearRes.stdout);
+    expect(clearJson.data).toEqual({
+      configured: false,
+      cleared: true,
+      removed: true,
+      source: "canonical-store",
+      verified: false,
+      ledgerInitialized: true,
+      ledgerAlreadyInitialized: true,
+      stateDir: setupStateDir,
+    });
+    expect(fs.existsSync(path.join(setupStateDir, "credentials.txt"))).toBe(false);
+    expect(fs.readFileSync(ledgerPath, "utf8")).toBe(ledgerBefore);
   }, 45_000);
 });

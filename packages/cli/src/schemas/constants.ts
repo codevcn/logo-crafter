@@ -1,4 +1,4 @@
-export const CLI_VERSION = "0.1.0" as const;
+export const CLI_VERSION = "0.2.0" as const;
 export const SCHEMA_VERSION = 1 as const;
 
 export const PROVIDER_ID = "cloudflare" as const;
@@ -150,6 +150,7 @@ export const TASK_ID_REGEX = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 
 export const IMPLEMENTED_COMMANDS = [
   "init",
+  "setup",
   "doctor",
   "capabilities",
   "quota",

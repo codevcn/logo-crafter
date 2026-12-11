@@ -195,7 +195,7 @@ describe("TASK-005 check-tool.mjs Runtime, Security & Negative-Control Suite", (
     fs.copyFileSync(fakeCliPath, path.join(pkgDir, "dist", "index.js"));
     fs.writeFileSync(
       path.join(pkgDir, "package.json"),
-      JSON.stringify({ name: "@logo-crafter/cli", version: "0.1.0", bin: { logocrafter: "dist/index.js" } }),
+      JSON.stringify({ name: "@logo-crafter/cli", version: "0.2.0", bin: { logocrafter: "dist/index.js" } }),
     );
 
     if (process.platform === "win32") {
@@ -289,7 +289,7 @@ describe("TASK-005 check-tool.mjs Runtime, Security & Negative-Control Suite", (
     fs.copyFileSync(fakeCliPath, path.join(fakeCliPkg, "dist", "index.js"));
     fs.writeFileSync(
       path.join(fakeCliPkg, "package.json"),
-      JSON.stringify({ name: "@logo-crafter/cli", version: "0.1.0", bin: { logocrafter: "dist/index.js" } }),
+      JSON.stringify({ name: "@logo-crafter/cli", version: "0.2.0", bin: { logocrafter: "dist/index.js" } }),
     );
     fs.writeFileSync(path.join(fakeRepo, "package.json"), JSON.stringify({ name: "some-user-app" }));
 
@@ -375,6 +375,7 @@ describe("TASK-005 check-tool.mjs Runtime, Security & Negative-Control Suite", (
     });
     expect(aiReal.status).toBe(0);
     expect(aiReal.json.success).toBe(true);
+    expect(aiReal.json.cli.version).toBe("0.2.0");
     expect(aiReal.json.readiness.cliReady).toBe(true);
     expect(aiReal.json.readiness.localReady).toBe(true);
     expect(aiReal.json.readiness.aiReady).toBe(true);
@@ -450,6 +451,12 @@ describe("TASK-005 check-tool.mjs Runtime, Security & Negative-Control Suite", (
       env: { FAKE_CLI_MODE: "missing-cmd" },
     });
     expect(missCmd.status).toBe(3);
+
+    const legacy13Cmd = runCheckTool(["--cli-path", fakeCliPath, "--json"], {
+      env: { FAKE_CLI_MODE: "legacy-13-cmd" },
+    });
+    expect(legacy13Cmd.status).toBe(3);
+    expect(legacy13Cmd.json.diagnostics[0].code).toBe("CLI_INCOMPATIBLE");
 
     // Invalid helper arguments rejected (Exit 2)
     for (const badArgs of [["--unknown", "--json"], ["--check-auth", "--json"], ["--mode", "bogus", "--json"], ["positional", "--json"]]) {

@@ -1,4 +1,10 @@
 import {
+  isInteractiveCredentialTty,
+  promptCredentialsTty,
+  readBoundedStdinCredentialsText,
+  type TtyReadableStream,
+} from "./cli/prompts/credential-prompt.js";
+import {
   loadCloudflareCredentials,
   type CloudflareCredentials,
   type LoadCredentialsOptions,
@@ -25,6 +31,7 @@ import {
   runDoctorService,
   runInitService,
   runQuotaService,
+  runSetupService,
 } from "./core/services/system-services.js";
 import { CloudflareFluxProvider } from "./providers/cloudflare/cloudflare-provider.js";
 import { NATIVE_FETCH_TRANSPORT, type HttpTransport } from "./providers/cloudflare/http.js";
@@ -46,6 +53,10 @@ export interface ApplicationDependencies {
   isPidAlive?: (pid: number) => boolean;
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
+  stdin?: TtyReadableStream;
+  readStdinText?: () => Promise<string>;
+  promptCredentials?: () => Promise<{ accountId: string; apiToken: string }>;
+  isInteractiveTty?: () => boolean;
   workerImportUrls?: readonly string[];
 }
 
@@ -55,6 +66,7 @@ export interface LogoCrafterApplication {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
   init(rawInput: unknown): ReturnType<typeof runInitService>;
+  setup(rawInput: unknown): ReturnType<typeof runSetupService>;
   doctor(rawInput: unknown): ReturnType<typeof runDoctorService>;
   capabilities(): ReturnType<typeof runCapabilitiesService>;
   quota(rawInput: unknown): ReturnType<typeof runQuotaService>;
@@ -108,6 +120,17 @@ export function createApplication(deps: ApplicationDependencies = {}): LogoCraft
 
   const stdout = deps.stdout ?? ((text: string) => process.stdout.write(text));
   const stderr = deps.stderr ?? ((text: string) => process.stderr.write(text));
+  const stdinStream = deps.stdin ?? (process.stdin as TtyReadableStream);
+  const readStdinText =
+    deps.readStdinText ?? (() => readBoundedStdinCredentialsText(stdinStream));
+  const promptCredentials =
+    deps.promptCredentials ?? (() => promptCredentialsTty({ stdin: stdinStream, stderr }));
+  const isInteractiveTty =
+    deps.isInteractiveTty ??
+    (() =>
+      deps.stdin
+        ? Boolean(deps.stdin.isTTY === true)
+        : isInteractiveCredentialTty(process.stdin, process.stderr, process.stdout));
 
   return {
     stateDirectory,
@@ -115,6 +138,17 @@ export function createApplication(deps: ApplicationDependencies = {}): LogoCraft
     stdout,
     stderr,
     init: (rawInput) => runInitService(quotaService, rawInput),
+    setup: (rawInput) =>
+      runSetupService({
+        stateDirectory,
+        workspaceRoots,
+        quotaService,
+        createProvider,
+        readStdinText,
+        promptCredentials,
+        isInteractiveTty,
+        rawInput,
+      }),
     doctor: (rawInput) =>
       runDoctorService({
         quotaService,

@@ -89,12 +89,12 @@ describe("TASK-004 Integration Suite: LOCAL, DRY-RUN, KIT, LIMIT, CLI", () => {
       env: envWithAmbientCreds,
     };
 
-    // Capabilities reports all 13 commands and deferredCommands: []
+    // Capabilities reports all 14 commands and deferredCommands: []
     const caps = await runCliJson(["capabilities"], deps);
     expect(caps.code).toBe(0);
-    expect(caps.json.data.implementedCommands).toHaveLength(13);
+    expect(caps.json.data.implementedCommands).toHaveLength(14);
     expect(caps.json.data.implementedCommands).toEqual(
-      expect.arrayContaining(["favicon", "brand-kit"]),
+      expect.arrayContaining(["setup", "favicon", "brand-kit"]),
     );
     expect(caps.json.data.deferredCommands).toEqual([]);
 

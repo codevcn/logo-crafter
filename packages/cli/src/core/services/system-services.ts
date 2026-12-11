@@ -1,7 +1,15 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import sharp from "sharp";
-import type { CloudflareCredentials, LoadCredentialsOptions } from "../../config/credentials.js";
+import {
+  clearCanonicalCredentials,
+  parseCredentialsText,
+  validateCredentialValue,
+  writeCanonicalCredentials,
+  type CloudflareCredentials,
+  type LoadCredentialsOptions,
+} from "../../config/credentials.js";
+import { assertExternalDirOutsideRepo } from "../../config/paths.js";
 import { AppError } from "../../errors/codes.js";
 import type { ImageProvider } from "../../providers/image-provider.js";
 import type { QuotaService } from "../../quota/quota-service.js";
@@ -96,6 +104,7 @@ import {
   DoctorCommandInputSchema,
   InitCommandInputSchema,
   QuotaCommandInputSchema,
+  SetupCommandInputSchema,
 } from "../../schemas/contracts.js";
 import { checkBrandKitRuntimeReadiness } from "./brand-kit-services.js";
 
@@ -104,6 +113,153 @@ function checkMinNodeVersion(minMajor: number, minMinor: number): boolean {
   const major = parts[0] ?? 0;
   const minor = parts[1] ?? 0;
   return major > minMajor || (major === minMajor && minor >= minMinor);
+}
+
+export interface SetupResult {
+  configured: boolean;
+  cleared: boolean;
+  removed?: boolean;
+  source: "canonical-store";
+  verified: boolean;
+  ledgerInitialized: boolean;
+  ledgerAlreadyInitialized: boolean;
+  dailyLimit?: number | null;
+  stateDir: string;
+}
+
+export async function runSetupService(params: {
+  stateDirectory: string;
+  workspaceRoots: readonly string[];
+  quotaService: QuotaService;
+  createProvider: (creds: CloudflareCredentials) => ImageProvider;
+  readStdinText: () => Promise<string>;
+  promptCredentials: () => Promise<{ accountId: string; apiToken: string }>;
+  isInteractiveTty: () => boolean;
+  rawInput: unknown;
+}): Promise<SetupResult> {
+  const parsed = SetupCommandInputSchema.safeParse(params.rawInput);
+  if (!parsed.success) {
+    throw new AppError(
+      "INVALID_INPUT",
+      parsed.error.issues[0]?.message ??
+        "Invalid setup options: dailyLimit must be an integer between 1 and 5000.",
+    );
+  }
+  const d = parsed.data;
+
+  // Fail closed on any repo-contained or symlink-traversing state directory before I/O or network.
+  assertExternalDirOutsideRepo(params.stateDirectory, params.workspaceRoots, "credentials.txt");
+
+  if (d.clear) {
+    const clearRes = clearCanonicalCredentials({
+      stateDirectory: params.stateDirectory,
+      workspaceRoots: params.workspaceRoots,
+    });
+    const sentinelExists = fs.existsSync(params.quotaService.store.paths.initSentinelPath);
+    const ledgerExists = fs.existsSync(params.quotaService.store.paths.ledgerPath);
+    const ledgerInitialized = sentinelExists || ledgerExists;
+    return {
+      configured: false,
+      cleared: true,
+      removed: clearRes.removed,
+      source: "canonical-store",
+      verified: false,
+      ledgerInitialized,
+      ledgerAlreadyInitialized: ledgerInitialized,
+      stateDir: params.stateDirectory,
+    };
+  }
+
+  let accountId: string;
+  let apiToken: string;
+
+  if (d.stdin) {
+    const rawText = await params.readStdinText();
+    let parsedCreds: { accountId?: string; apiToken?: string };
+    try {
+      parsedCreds = parseCredentialsText(rawText);
+    } catch {
+      throw new AppError("INVALID_INPUT", "Invalid credentials input supplied via stdin.");
+    }
+    accountId = validateCredentialValue(parsedCreds.accountId, "Cloudflare Account ID");
+    apiToken = validateCredentialValue(parsedCreds.apiToken, "Cloudflare API Token");
+  } else {
+    if (!params.isInteractiveTty()) {
+      throw new AppError(
+        "INVALID_INPUT",
+        "Interactive TTY is required when neither --stdin nor --clear is specified. Pass --stdin to supply credentials non-interactively.",
+      );
+    }
+    const prompted = await params.promptCredentials();
+    accountId = validateCredentialValue(prompted.accountId, "Cloudflare Account ID");
+    apiToken = validateCredentialValue(prompted.apiToken, "Cloudflare API Token");
+  }
+
+  let verified = false;
+  if (!d.skipVerify) {
+    const provider = params.createProvider({
+      accountId,
+      apiToken,
+      source: "canonical-store",
+    });
+    const ping = await provider.verifyAuth();
+    if (!ping.tokenVerifyOk || !ping.modelFound || ping.tokenStatus !== "active") {
+      throw new AppError(
+        "AUTH_FAILED",
+        "Cloudflare credential verification failed: token is not active or lacks Workers AI model access.",
+      );
+    }
+    verified = true;
+  }
+
+  writeCanonicalCredentials({
+    accountId,
+    apiToken,
+    stateDirectory: params.stateDirectory,
+    workspaceRoots: params.workspaceRoots,
+  });
+
+  const sentinelExists = fs.existsSync(params.quotaService.store.paths.initSentinelPath);
+  const ledgerExists = fs.existsSync(params.quotaService.store.paths.ledgerPath);
+
+  let ledgerAlreadyInitialized = sentinelExists || ledgerExists;
+  let dailyLimit: number | null = null;
+
+  if (!ledgerAlreadyInitialized) {
+    try {
+      const initRes = await params.quotaService.init({
+        dailyLimitNeurons: d.dailyLimitNeurons,
+        dryRun: false,
+      });
+      dailyLimit = initRes.dailyLimit;
+      ledgerAlreadyInitialized = false;
+    } catch (err) {
+      if (err instanceof AppError && err.code === "ALREADY_INITIALIZED") {
+        ledgerAlreadyInitialized = true;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  if (ledgerAlreadyInitialized) {
+    try {
+      dailyLimit = params.quotaService.inspectReadOnly().usage.dailyLimit;
+    } catch {
+      dailyLimit = null;
+    }
+  }
+
+  return {
+    configured: true,
+    cleared: false,
+    source: "canonical-store",
+    verified,
+    ledgerInitialized: true,
+    ledgerAlreadyInitialized,
+    dailyLimit,
+    stateDir: params.stateDirectory,
+  };
 }
 
 export async function runInitService(

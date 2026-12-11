@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { AppError } from "../errors/codes.js";
-import { assertExternalFileOutsideRepo, getProtectedWorkspaceRoots } from "./paths.js";
+import { atomicWriteFileSync, ensureDirSafe } from "../storage/fs-safe.js";
+import {
+  assertExternalDirOutsideRepo,
+  assertExternalFileOutsideRepo,
+  getProtectedWorkspaceRoots,
+} from "./paths.js";
 
 export type CredentialSource = "env" | "external-file" | "canonical-store";
 
@@ -18,11 +23,44 @@ export interface LoadCredentialsOptions {
 }
 
 const PLACEHOLDER_RE = /^(?:\[REDACTED\]|<[A-Z0-9_-]+>|placeholder|example|your[_-])/i;
+const MAX_CREDENTIAL_VALUE_LENGTH = 512;
 
-function isValidValue(v: string | undefined): v is string {
+export function isValidCredentialValue(v: string | undefined): v is string {
   if (!v) return false;
   const t = v.trim();
-  return t.length >= 8 && !PLACEHOLDER_RE.test(t);
+  return (
+    t.length >= 8 &&
+    t.length <= MAX_CREDENTIAL_VALUE_LENGTH &&
+    !PLACEHOLDER_RE.test(t) &&
+    !/[\s\u0000-\u001F\u007F]/.test(t)
+  );
+}
+
+export function validateCredentialValue(value: string | undefined, label: string): string {
+  if (!value || value.trim().length === 0) {
+    throw new AppError("INVALID_INPUT", `${label} must not be empty.`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length < 8 || trimmed.length > MAX_CREDENTIAL_VALUE_LENGTH) {
+    throw new AppError(
+      "INVALID_INPUT",
+      `${label} must be between 8 and ${MAX_CREDENTIAL_VALUE_LENGTH} characters.`,
+    );
+  }
+  if (PLACEHOLDER_RE.test(trimmed)) {
+    throw new AppError("INVALID_INPUT", `${label} must not be a placeholder value.`);
+  }
+  if (/[\s\u0000-\u001F\u007F]/.test(trimmed)) {
+    throw new AppError(
+      "INVALID_INPUT",
+      `${label} must not contain whitespace or control characters.`,
+    );
+  }
+  return trimmed;
+}
+
+function isValidValue(v: string | undefined): v is string {
+  return isValidCredentialValue(v);
 }
 
 function unquoteValue(raw: string): string {
@@ -173,13 +211,19 @@ export function loadCloudflareCredentials(
 
   if (options.stateDirectory) {
     const candidate = path.join(options.stateDirectory, "credentials.txt");
-    let exists = false;
+    let hasEntry = false;
     try {
-      exists = fs.existsSync(candidate);
-    } catch {
-      exists = false;
+      fs.lstatSync(candidate);
+      hasEntry = true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+        throw new AppError(
+          "MISSING_CREDENTIALS",
+          "Unable to inspect canonical credentials store safely.",
+        );
+      }
     }
-    if (exists) {
+    if (hasEntry) {
       return readExternalCredentialFile(candidate, roots, "canonical-store");
     }
   }
@@ -188,4 +232,90 @@ export function loadCloudflareCredentials(
     "MISSING_CREDENTIALS",
     "No Cloudflare credentials configured in environment or external file.",
   );
+}
+
+export interface WriteCanonicalCredentialsOptions {
+  accountId: string;
+  apiToken: string;
+  stateDirectory: string;
+  workspaceRoots?: readonly string[];
+}
+
+/**
+ * Validate containment & credential format, then atomically write `<stateDirectory>/credentials.txt`
+ * with mode `0o600` without touching `ledger.json` or any sibling state files.
+ */
+export function writeCanonicalCredentials(options: WriteCanonicalCredentialsOptions): {
+  credentialsPath: string;
+} {
+  const cleanAccountId = validateCredentialValue(options.accountId, "Cloudflare Account ID");
+  const cleanApiToken = validateCredentialValue(options.apiToken, "Cloudflare API Token");
+  const roots =
+    options.workspaceRoots && options.workspaceRoots.length > 0
+      ? options.workspaceRoots
+      : getProtectedWorkspaceRoots(process.cwd());
+
+  const { resolvedDir, resolvedFile } = assertExternalDirOutsideRepo(
+    options.stateDirectory,
+    roots,
+    "credentials.txt",
+  );
+  ensureDirSafe(resolvedDir);
+  assertExternalDirOutsideRepo(options.stateDirectory, roots, "credentials.txt");
+
+  const payload =
+    "# Logo Crafter canonical Cloudflare Workers AI credentials\n" +
+    `CLOUDFLARE_ACCOUNT_ID=${cleanAccountId}\n` +
+    `CLOUDFLARE_API_TOKEN=${cleanApiToken}\n`;
+
+  atomicWriteFileSync(resolvedFile, payload, 0o600);
+  return { credentialsPath: resolvedFile };
+}
+
+export interface ClearCanonicalCredentialsOptions {
+  stateDirectory: string;
+  workspaceRoots?: readonly string[];
+}
+
+/**
+ * Safely remove `<stateDirectory>/credentials.txt` outside workspace roots without touching `ledger.json`.
+ */
+export function clearCanonicalCredentials(options: ClearCanonicalCredentialsOptions): {
+  removed: boolean;
+} {
+  const roots =
+    options.workspaceRoots && options.workspaceRoots.length > 0
+      ? options.workspaceRoots
+      : getProtectedWorkspaceRoots(process.cwd());
+
+  const { resolvedFile } = assertExternalDirOutsideRepo(
+    options.stateDirectory,
+    roots,
+    "credentials.txt",
+  );
+
+  let lstat: fs.Stats;
+  try {
+    lstat = fs.lstatSync(resolvedFile);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return { removed: false };
+    }
+    throw new AppError("IO_ERROR", "Unable to inspect canonical credentials store safely.");
+  }
+
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    throw new AppError(
+      "FORBIDDEN_IN_REPO_CREDENTIALS",
+      "Credentials file target must be a regular file.",
+    );
+  }
+
+  try {
+    fs.rmSync(resolvedFile, { force: false });
+  } catch {
+    throw new AppError("IO_ERROR", "Failed to remove canonical credentials file safely.");
+  }
+
+  return { removed: true };
 }

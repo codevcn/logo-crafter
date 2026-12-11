@@ -1,10 +1,22 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { scanDirectorySecrets } from "../../../../scripts/check-secrets.mjs";
-import { loadCloudflareCredentials } from "../../src/config/credentials.js";
 import {
+  promptCredentialsTty,
+  readBoundedStdinCredentialsText,
+  type TtyReadableStream,
+} from "../../src/cli/prompts/credential-prompt.js";
+import {
+  clearCanonicalCredentials,
+  loadCloudflareCredentials,
+  validateCredentialValue,
+  writeCanonicalCredentials,
+} from "../../src/config/credentials.js";
+import {
+  assertExternalDirOutsideRepo,
   findWorkspaceRoot,
   getProtectedWorkspaceRoots,
   isPathInsideDir,
@@ -361,5 +373,203 @@ describe("Stage 2 & 4 Unit Tests: CFG, SEC-SCAN, BOUND-READ, FILE-PREFLIGHT, IMG
         errorMode: "provider",
       }),
     ).rejects.toBeInstanceOf(AppError);
+  });
+
+  it("SETUP-UNIT-01: writes and clears canonical credentials atomically outside repo without touching ledger, rejecting placeholders and symlink escapes", () => {
+    const base = makeTempDir("lc-setup-unit-");
+    const repoRoot = path.join(base, "repo");
+    const pkgDir = path.join(repoRoot, "packages", "cli");
+    const dotCache = path.join(repoRoot, "..cache");
+    const externalState = path.join(base, "external-state");
+    const externalOther = path.join(base, "external-other");
+
+    fs.mkdirSync(path.join(repoRoot, ".git"), { recursive: true });
+    fs.mkdirSync(pkgDir, { recursive: true });
+    fs.mkdirSync(dotCache, { recursive: true });
+    fs.mkdirSync(externalState, { recursive: true });
+    fs.mkdirSync(externalOther, { recursive: true });
+
+    const sampleAcct = ["acct", "unit", "1234567890abcdef"].join("_");
+    const sampleTok = ["tok", "unit", "1234567890abcdef"].join("_");
+
+    // Seed pre-existing ledger.json + sentinel + config.json to prove writer/clear never touch them
+    const ledgerPath = path.join(externalState, "ledger.json");
+    const sentinelPath = path.join(externalState, "ledger.json.init");
+    const configPath = path.join(externalState, "config.json");
+    fs.writeFileSync(ledgerPath, '{"sentinel":"keep-ledger"}\n', "utf8");
+    fs.writeFileSync(sentinelPath, '{"schemaVersion":2}\n', "utf8");
+    fs.writeFileSync(configPath, '{"schemaVersion":1,"adminDailyLimitNeurons":5000}\n', "utf8");
+
+    const written = writeCanonicalCredentials({
+      accountId: sampleAcct,
+      apiToken: sampleTok,
+      stateDirectory: externalState,
+      workspaceRoots: [repoRoot],
+    });
+    expect(written.credentialsPath).toBe(path.join(path.resolve(externalState), "credentials.txt"));
+    expect(fs.existsSync(written.credentialsPath)).toBe(true);
+
+    const loaded = loadCloudflareCredentials({
+      env: {},
+      stateDirectory: externalState,
+      workspaceRoots: [repoRoot],
+    });
+    expect(loaded).toEqual({
+      accountId: sampleAcct,
+      apiToken: sampleTok,
+      source: "canonical-store",
+    });
+
+    // Ledger, sentinel, and config remained byte-identical
+    expect(fs.readFileSync(ledgerPath, "utf8")).toBe('{"sentinel":"keep-ledger"}\n');
+    expect(fs.readFileSync(sentinelPath, "utf8")).toBe('{"schemaVersion":2}\n');
+    expect(fs.readFileSync(configPath, "utf8")).toBe(
+      '{"schemaVersion":1,"adminDailyLimitNeurons":5000}\n',
+    );
+
+    // Clear removes credentials.txt safely & idempotently while preserving ledger
+    const clear1 = clearCanonicalCredentials({
+      stateDirectory: externalState,
+      workspaceRoots: [repoRoot],
+    });
+    expect(clear1).toEqual({ removed: true });
+    expect(fs.existsSync(written.credentialsPath)).toBe(false);
+    expect(fs.readFileSync(ledgerPath, "utf8")).toBe('{"sentinel":"keep-ledger"}\n');
+    expect(fs.readFileSync(sentinelPath, "utf8")).toBe('{"schemaVersion":2}\n');
+
+    const clear2 = clearCanonicalCredentials({
+      stateDirectory: externalState,
+      workspaceRoots: [repoRoot],
+    });
+    expect(clear2).toEqual({ removed: false });
+
+    // Rejects in-repo targets (direct, nested, dot-prefixed) & symlink/junction traversal
+    for (const badState of [repoRoot, pkgDir, dotCache, path.join(repoRoot, "new-state")]) {
+      expect(() =>
+        writeCanonicalCredentials({
+          accountId: sampleAcct,
+          apiToken: sampleTok,
+          stateDirectory: badState,
+          workspaceRoots: [repoRoot],
+        }),
+      ).toThrowError(/inside the project workspace/);
+      expect(() =>
+        clearCanonicalCredentials({
+          stateDirectory: badState,
+          workspaceRoots: [repoRoot],
+        }),
+      ).toThrowError(/inside the project workspace/);
+    }
+
+    const dirLink = path.join(externalOther, "link-to-repo");
+    try {
+      fs.symlinkSync(repoRoot, dirLink, process.platform === "win32" ? "junction" : "dir");
+      expect(() =>
+        assertExternalDirOutsideRepo(path.join(dirLink, "nested-state"), [repoRoot]),
+      ).toThrowError(/inside the project workspace/);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "EPERM") throw e;
+    }
+
+    const credLink = path.join(externalOther, "credentials.txt");
+    const repoSecretDummy = path.join(repoRoot, "dummy.txt");
+    fs.writeFileSync(repoSecretDummy, "dummy", "utf8");
+    try {
+      fs.symlinkSync(repoSecretDummy, credLink, "file");
+      expect(() =>
+        writeCanonicalCredentials({
+          accountId: sampleAcct,
+          apiToken: sampleTok,
+          stateDirectory: externalOther,
+          workspaceRoots: [repoRoot],
+        }),
+      ).toThrowError(/inside the project workspace/);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "EPERM") throw e;
+    }
+
+    // Placeholder, short, whitespace, and oversized values fail closed without echoing input
+    for (const badVal of [
+      "",
+      "short",
+      "[REDACTED]",
+      "<YOUR_API_TOKEN>",
+      "placeholder_value_123",
+      "example_token_1234",
+      "your-api-token-1234",
+      "your_account_id_123",
+      "tok with spaces 1234",
+      "tok_line1\ntok_line2",
+      "a".repeat(513),
+    ]) {
+      expect(() => validateCredentialValue(badVal, "Cloudflare API Token")).toThrowError(AppError);
+    }
+  });
+
+  it("SETUP-UNIT-02: TTY prompt masks API token with *, handles backspace/escape/Ctrl+C, and readBoundedStdin rejects overflow", async () => {
+    const sampleAcct = ["acct", "tty", "1234567890abcdef"].join("_");
+    const sampleTok = ["tok", "tty", "secret", "987654321"].join("_");
+
+    // 1) Interactive TTY masking + backspace + arrow escape + bracketed paste markers
+    const ttyStream = new PassThrough() as PassThrough & TtyReadableStream;
+    ttyStream.isTTY = true;
+    ttyStream.isRaw = false;
+    const rawModeHistory: boolean[] = [];
+    ttyStream.setRawMode = (mode: boolean) => {
+      ttyStream.isRaw = mode;
+      rawModeHistory.push(mode);
+      return ttyStream;
+    };
+
+    const stderrChunks: string[] = [];
+    const promptPromise = promptCredentialsTty({
+      stdin: ttyStream,
+      stderr: (t) => stderrChunks.push(t),
+    });
+
+    // Type Account ID with a typo + backspace + Enter, then API Token wrapped in bracketed paste + arrow key + CRLF
+    ttyStream.write(`${sampleAcct}X\u007f\r\n`);
+    await new Promise((r) => setTimeout(r, 15));
+    ttyStream.write(`\u001b[200~${sampleTok}Z\u0008\u001b[A\u001b[201~\r\n`);
+
+    const prompted = await promptPromise;
+    expect(prompted).toEqual({ accountId: sampleAcct, apiToken: sampleTok });
+    const stderrText = stderrChunks.join("");
+    expect(stderrText).toContain("Cloudflare Account ID: ");
+    expect(stderrText).toContain("Cloudflare API Token (hidden): ");
+    expect(stderrText).toContain("*".repeat(sampleTok.length));
+    expect(stderrText).not.toContain(sampleTok);
+    expect(rawModeHistory[0]).toBe(true);
+    expect(rawModeHistory[rawModeHistory.length - 1]).toBe(false);
+
+    // 2) Ctrl+C cancels cleanly and restores raw mode
+    const cancelStream = new PassThrough() as PassThrough & TtyReadableStream;
+    cancelStream.isTTY = true;
+    cancelStream.isRaw = false;
+    const cancelModes: boolean[] = [];
+    cancelStream.setRawMode = (mode: boolean) => {
+      cancelStream.isRaw = mode;
+      cancelModes.push(mode);
+      return cancelStream;
+    };
+    const cancelPromise = promptCredentialsTty({
+      stdin: cancelStream,
+      stderr: () => {},
+    });
+    cancelStream.write("partial_acct\u0003");
+    await expect(cancelPromise).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(cancelModes[cancelModes.length - 1]).toBe(false);
+
+    // 3) Bounded stdin rejects >64 KiB and empty stdin cleanly
+    const emptyStdin = new PassThrough();
+    emptyStdin.end("   \n");
+    await expect(readBoundedStdinCredentialsText(emptyStdin)).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+
+    const overStdin = new PassThrough();
+    const overPromise = readBoundedStdinCredentialsText(overStdin, 128);
+    overStdin.write("A".repeat(200));
+    await expect(overPromise).rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 });

@@ -99,6 +99,38 @@ export function buildCliProgram(
     });
 
   program
+    .command("setup")
+    .description(
+      "Configure Cloudflare Workers AI credentials in the canonical store and auto-initialize quota if needed",
+    )
+    .option("--stdin", "Read Cloudflare credentials JSON or KEY=VALUE text from stdin", false)
+    .option(
+      "--skip-verify",
+      "Save credentials without running a 0-Neuron Cloudflare verifyAuth check",
+      false,
+    )
+    .option(
+      "--daily-limit <neurons>",
+      "Initial daily Neuron cap if quota is not initialized yet (1..5000)",
+      "5000",
+    )
+    .option(
+      "--clear",
+      "Remove canonical-store credentials.txt safely without modifying quota ledger",
+      false,
+    )
+    .option("--json", "Emit machine-readable JSON envelope v1", false)
+    .action(async (opts) => {
+      const data = await app.setup({
+        stdin: Boolean(opts.stdin),
+        skipVerify: Boolean(opts.skipVerify),
+        dailyLimitNeurons: parseIntStrict(opts.dailyLimit, "--daily-limit"),
+        clear: Boolean(opts.clear),
+      });
+      onCommandComplete({ command: "setup", json: Boolean(opts.json), data });
+    });
+
+  program
     .command("doctor")
     .description("Verify Node, sharp, external credentials containment, ledger health, and optional auth")
     .option("--check-auth", "Run read-only Cloudflare API auth and model checks (0 Neurons)", false)

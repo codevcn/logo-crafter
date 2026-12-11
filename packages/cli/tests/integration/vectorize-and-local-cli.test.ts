@@ -692,11 +692,11 @@ run();
     expect(hugeVecRes.code).toBe(2);
     expect(hugeVecRes.json.error.code).toBe("INVALID_INPUT");
 
-    for (const cmd of ["remove-bg", "resize", "palette", "vectorize", "favicon", "brand-kit"] as const) {
+    for (const cmd of ["setup", "remove-bg", "resize", "palette", "vectorize", "favicon", "brand-kit"] as const) {
       const helpRes = await runCliJson([cmd, "--help"]);
       expect(helpRes.code).toBe(0);
       expect(helpRes.json.data.command).toBe(cmd);
-      expect(helpRes.json.data.implementedCommands).toHaveLength(13);
+      expect(helpRes.json.data.implementedCommands).toHaveLength(14);
     }
   }, 25_000);
 });

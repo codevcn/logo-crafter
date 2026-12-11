@@ -1,8 +1,11 @@
 {
   "name": "@logo-crafter/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
+  "os": [
+    "win32"
+  ],
   "description": "AI Agent-first, Free-first logo creation CLI powered by Cloudflare Workers AI.",
   "engines": {
     "node": ">=22.12.0"
