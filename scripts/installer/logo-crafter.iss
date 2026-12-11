@@ -1,4 +1,4 @@
-; Logo Crafter v0.2.2 Windows Thin Installer (Inno Setup 6)
+; Logo Crafter v0.3.0 Windows Thin Installer (Inno Setup 6)
 ; Installs:
 ;   1. Pristine 10-file Agent Skill -> {app}\skill\logo-crafter\
 ;   2. LICENSE & THIRD-PARTY-NOTICES.md -> {app}\
@@ -7,7 +7,7 @@
 ;   5. Checked-by-default global AI Agent Skill copies (Codex CLI, Antigravity, Claude Code)
 
 #ifndef AppVersion
-  #define AppVersion "0.2.2"
+  #define AppVersion "0.3.0"
 #endif
 #ifndef RepoRoot
   #define RepoRoot "..\.."

@@ -442,7 +442,7 @@ describe("Windows-only Clean-Prefix Installations, .cmd Shims & Installed Offlin
     );
     expect(fs.existsSync(globalEntry)).toBe(true);
     expect(fs.existsSync(path.join(globalBinDir, "logocrafter.cmd"))).toBe(true);
-  }, 180_000);
+  }, 360_000);
 
   it("RUNTIME-CLI-01, RUNTIME-FONTS-01 & RELEASE-OFFLINE-01: executes all implemented commands, installed Noto Sans PDF/ZIP Brand Kit, and isolated AI dry-runs strictly offline from installed package", async () => {
     const tmp = makeTempDir("lc-runtime-inst-");

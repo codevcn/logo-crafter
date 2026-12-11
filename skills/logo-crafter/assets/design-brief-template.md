@@ -11,11 +11,13 @@
 ## 2. Visual Direction
 - **Logo Type:** `<Symbol | Abstract mark | Lettermark | Wordmark | Emblem | Combination>`
 - **Style & Complexity:** `<e.g. Minimalist geometric, flat vector look, Simple detail>`
+- **Brand Idea & Visual Form:** `<one specific brand trait, expressed through a silhouette and a meaningful detail or opening>`
 - **Color Palette (`Named Color + #HEX`):**
-  - Primary: `<e.g. Deep Cobalt (#1848B8)>`
-  - Accent: `<e.g. Teal Cyan (#0EA5A4)>`
+  - Primary ink: `<e.g. Deep Spruce (#183D35)>`
+  - Optional additional color: `<name, hex, and the design or brand purpose it serves>`
   - Target Light / Dark Surfaces: `#FFFFFF` / `#0C0C0B`
 - **Generation Backdrop Strategy:** `<e.g. Flat uniform pure white (#FFFFFF) for clean edge flood-fill remove-bg>`
+- **Visual Check Before Export:** `<what the viewer should recognize in one ink at the smallest intended size>`
 - **Draft Prompt Preview (if AI inference needed):**
   `<Concise positive-phrased prompt — zero secrets, PII, or raw repository code>`
 

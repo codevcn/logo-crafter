@@ -22,6 +22,12 @@ Before generating anything new with AI:
 
 ## 3. Aesthetic Styles & Detail Levels
 
+Build the form around one recognizable idea before choosing a finish:
+
+1. **Choose a brand-specific idea.** Name one trait to communicate, then describe it as a visible relationship. For a precision mapping tool, a notch in a north-pointing arrow can double as a contour line. An arrow, mountain, grid, and compass would compete for the same job.
+2. **Give the mark a hierarchy.** Set one dominant silhouette. Use proportion, rhythm, or negative space for a secondary detail that belongs to the same form. Ask what the detail contributes and simplify when it repeats the idea or competes with the outline.
+3. **Use color to support the form.** For an open brief, start with one ink and a contrasting backdrop. If a second color has a role, specify which region it clarifies. A prescribed palette, heritage emblem, playful mascot, or gradient identity can call for more color and detail. Choose where the eye lands first and give it a clear lead.
+
 Choose **one cohesive style** and **one appropriate detail level** based on where the logo will live:
 
 - **Common Styles:**
@@ -35,20 +41,20 @@ Choose **one cohesive style** and **one appropriate detail level** based on wher
   - *Editorial Monogram:* High-contrast letterforms; inspect closely before vectorizing.
 
 - **Detail Levels:**
-  - **Simple (Recommended default for icons & favicons):** 1–3 clear geometric shapes, bold silhouette, 2–3 colors, ideal for `imagetracer`/`neplex` vectorization and 16px favicons.
+  - **Simple (recommended default for icons & favicons):** A few clear forms with deliberate gaps and a bold silhouette. Start in one ink so the shape carries the idea through vectorization and resizing.
   - **Moderate:** Balanced inner cuts or 2-layer accents while keeping distinct silhouettes at 48px+.
   - **Intricate:** Multi-element emblems meant for large hero placements; avoid unless the user specifically asks, as fine filigree turns muddy at small icon sizes and inflates SVG path counts.
 
 ## 4. Scalability, Silhouette & Contrast Checklist
 
-1. **Silhouette Test:** Does the mark remain unmistakable if filled with a single solid color? Strong negative space between distinct parts survives resizing far better than thin internal gradients.
-2. **Minimum Size Survivability (`16x16` to `1024x1024`):**
-   - Thin hairlines (`<2%` of canvas width) fade out in `favicon-16x16.png` and `favicon.ico`.
-   - When the user needs a full lockup (`icon + wordmark`) **and** favicons, verify clearly separating the icon region with white space (or generating an explicit icon-only mark) so `favicon --icon-only` or standalone square resizing succeeds cleanly.
-3. **Color Harmony (`60-30-10` Rule):** Anchor most of the mark in one primary hue (`~60%`) plus neutral structural balance (`~30%`) and one crisp accent (`~10%`). Keeping AI outputs to `2–5` distinct solid colors improves both `palette` extraction and `vectorize --max-colors` fidelity.
-4. **Light & Dark Surface Polarity:**
-   - Avoid relying on subtle near-white OR near-black shadows alone.
-   - `brand-kit` deterministically preserves chromatic brand colors when building `logo-dark.png` (it recolors dark neutral ink toward light neutral on `--dark-bg` rather than blind color inversion, and warns if >= 15% foreground pixels lack contrast on `--dark-bg`). Prefer saturated chromatic accents or well-balanced contrast so marks read well on both `#FFFFFF` and `#0C0C0B`.
+Review the actual image, including a small preview, before choosing one to refine or export:
+
+1. **Silhouette and brand fit:** In a one-ink view, check that the cutouts and outline still communicate the brand idea. Preserve negative space in the preview. Grayscale alone can hide a mark's reliance on color to separate adjacent shapes.
+2. **Small-size legibility:** Inspect at the smallest intended use, including 24–32 px for an app icon and 16 px for a favicon. Compare concepts with equivalent visible mark size so excess canvas margin does not decide the result. Look for collapsed gaps, fused shapes, and disappearing strokes. For a combination mark, review the icon at favicon size and the complete lockup at the size where it will actually appear. Keep clear space between icon and text for `favicon --icon-only` or render a separate icon.
+3. **Finish and contrast:** Check edges and lettering at full size. Look for stray shading, outlines, duplicated details, unplanned hues, and weak contrast on the intended surfaces. When planning background removal or tracing, verify that the actual backdrop is uniform and clearly separated from the ink.
+4. **Decision:** Select a concept that carries the idea and survives its intended use. When the idea works but the finish needs attention, name one repair and preserve the strong form. If a clean concept still looks generic for the brand, choose a different visual metaphor. When the identity depends on fragile details or color alone, rethink the form and keep the failed concept in staging. Present open decisions as draft work.
+
+For light and dark surfaces, check the same mark on both backgrounds when the identity needs both variants. `brand-kit` recolors dark neutral ink toward light neutral, preserves chromatic brand colors, and warns if at least 15% of foreground pixels lack contrast on the selected dark backdrop.
 
 ## 5. AI Typography & CLI Composition Reality
 

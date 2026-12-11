@@ -9,13 +9,19 @@ Use this guide before constructing any prompt for `logocrafter generate` or `log
 
 ## 1. Anatomy of an Effective Logo Prompt
 
-Compose concise, concrete English descriptions (~35–85 words) ordered from primary structure to background:
+Lead with the brand idea and how the form communicates it. Translate the idea into a short, concrete English description ordered from the silhouette to the backdrop:
 
-1. **Subject & Composition:** Name the concrete geometric silhouette or symbol and spatial arrangement (`"Centered flat geometric logo mark of a stylized origami fox head facing forward with symmetrical triangular facets"`).
-2. **Style & Medium Anchor:** Anchor cleanly in flat graphic design rather than 3D photography (`"minimalist vector-style graphic emblem, crisp clean edges, solid uniform flat fills, bold balanced proportions"`).
-3. **Explicit Color Binding (`Named Color + #HEX`):** Pair human color names with hex codes for hue steering (`"using deep navy blue (#0F2A56) for the outer shell and vibrant teal (#0D9488) for the inner ear accents"` — remember FLUX treats `#HEX` as soft color guidance rather than guaranteed exact pixel reproduction). Limit to `2–4` harmonious colors so local `palette` and `vectorize` stay sharp.
+1. **Subject & Composition:** Specify one dominant form and one feature that makes it relevant to the brand. For a mapping tool, describe `"a compact north-pointing arrowhead with one wide, stepped opening cut into its base like a survey contour line"`.
+2. **Style & Medium Anchor:** Describe how the agreed style should appear. A flat mark can use clean edges, deliberate gaps, and solid fills. A hand-drawn mark can use a controlled line rhythm. Name the traits the model can render in place of generic adjectives.
+3. **Explicit Color Binding (`Named Color + #HEX`):** For an open brief, bind one ink to the entire silhouette with a phrase like `"one solid dark spruce ink (#183D35) across the mark"`. Assign an optional accent to a specific feature when it clarifies the design or the user requests it. Honor intentional multicolor palettes and expressive styles. Treat hex values as color guidance and verify the pixels if color fidelity matters.
 4. **Uniform Isolated Single-Color Backdrop:** Request an unbroken flat solid background contrasting clearly with every foreground color (`"isolated cleanly in the center with generous breathing margin on a uniform flat pure white (#FFFFFF) background"`).
 5. **Positive Phrasing Only:** Describe what **should** appear cleanly (`"sharp flat color regions, full mark enclosed comfortably inside the square frame"`). Avoid negative instruction lists (`"no text, no mockup, no shadow, no gradient"`), which diffusion models often misread as attention triggers for those exact unwanted words.
+
+Example for a precision mapping tool:
+
+> Flat geometric symbol for a precision cartography tool. A single compact arrowhead points north. One wide stepped white opening cuts into its base like a survey contour line. Bold, balanced silhouette in solid dark spruce ink (#183D35), centered with generous margin on uniform pure white.
+
+Before previewing cost, read the prompt as a picture. Check that each named element contributes to the same idea. A compass ring, mountain range, and standalone star each introduce a new shape for the eye to resolve.
 
 ## 2. Background Engineering for Downstream Local CLI Tools
 
@@ -28,7 +34,7 @@ Because `logocrafter remove-bg` and `logocrafter brand-kit` rely on **determinis
 ## 3. Multi-Concept Exploration (`generate`) vs Refinement (`edit`)
 
 ### Initial Exploration (`generate`)
-- Prefer a concise core visual direction at `1024x1024` with `--count 2` or `--count 3` (only within user-approved budget!).
+- For variations of one direction, use the same concise prompt at `1024x1024` with `--count 2` or `--count 3` within the approved budget. To explore different ideas, write a separate prompt for each silhouette or visual metaphor, preview each command, and account for the combined cost under the same task ID and round cap.
 - Use `--seed <uint32>` when the user wants reproducible starting seeds (`seed + i` advances per concept), or omit `--seed` for natural exploration.
 - Write multi-sentence prompts to a UTF-8 file (`--prompt-file`) to avoid shell quoting surprises across Windows and Linux shells, and run `--dry-run --json` on that exact same prompt before live execution.
 
@@ -37,11 +43,13 @@ Because `logocrafter remove-bg` and `logocrafter brand-kit` rely on **determinis
 - Because FLUX reference inputs are strictly capped at `<= 512x512` (`<= 262,144` px, `<= 8 MiB` per file / `<= 32 MiB` combined total), include **`--auto-resize-ref`** whenever supplying a `1024x1024` (or `<= 4096x4096`, `<= 16,000,000` px) raster PNG as reference — note the source byte limit remains strictly `<= 8 MiB` per file and `<= 32 MiB` combined even with `--auto-resize-ref`.
 - Run `edit --dry-run --json` first to verify batch usage remains within approved cumulative Neuron budget (`edit` produces `1` PNG and never accepts `--count`).
 - Describe **exact preserved parts** AND **exact requested delta** in positive terms:
-  - Example: `"Refine this minimalist fox emblem while keeping the exact forward-facing geometric silhouette, symmetrical outer outline, and solid pure white (#FFFFFF) background; shift the ear accent from orange to crisp emerald teal (#10B981) and slightly widen the inner eye cutouts for clarity at small sizes."`
+  - Example: `"Keep the north-pointing arrow's exact outer silhouette, solid spruce ink, and uniform white backdrop. Widen the interior contour opening to read as a single crisp step at small sizes."`
+- Choose one change based on the visible issue. For a busy mark, specify which form should stay and what open space should surround it. If the primary silhouette misses the concept, choose a new prompt rather than repeatedly editing the same image.
 - Treat multi-reference blending (`2..4` `--input` paths) carefully (`R15`): FLUX may favor one reference disproportionately, so single-reference iterative edits are preferred for predictable refinements.
 
 ## 4. Typography & Exact Wordmark Rules
 
+- For a symbol-only prompt, describe the brand's purpose and the artwork without quoting the brand name. Supply only the requested initials for a lettermark, and reserve the full name for a wordmark or lockup that calls for that lettering.
 - If a logo includes a brand name verbatim, keep it short (1 word or 1–2 crisp initials) and expect possible spelling mistakes (`R05`).
 - Whenever exact typography is non-negotiable, propose generating an **isolated symbol / monogram** with zero embedded text, then evaluate the mark visually and rely on `brand-kit --name "..." --tagline "..."` for deterministic `Noto Sans` social banners (`og-1200x630.png`, `banner-1500x500.png`) and PDF guide layout (`brand-guide.pdf`).
 

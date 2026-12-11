@@ -2,9 +2,9 @@
 name: logo-crafter
 description: "Design, generate, refine, evaluate, and integrate logos, SVG assets, favicons, and complete brand kits using the Logo Crafter CLI. Use when creating or updating visual identities, application icons, website branding, or reusable brand assets."
 license: MIT
-compatibility: "Requires Node.js >=22.12.0 on Windows 11 x64 and a compatible Logo Crafter CLI (v0.2.2). Local processing works offline; AI inference requires user authorization and configured Cloudflare Workers AI access."
+compatibility: "Requires Node.js >=22.12.0 on Windows 11 x64 and a compatible Logo Crafter CLI (v0.3.0). Local processing works offline; AI inference requires user authorization and configured Cloudflare Workers AI access."
 metadata:
-  version: "0.2.2"
+  version: "0.3.0"
 ---
 
 # Logo Crafter Skill
@@ -78,13 +78,13 @@ Adapt to the user's goal — skip non-applicable steps (for example, favicon-onl
 ### Execution Sequence
 
 1. **Discover:** Inspect user request and (if working inside a project) apply **allowlist-first discovery** (`references/context-discovery.md`). Inspect existing rasters/SVGs with `logocrafter inspect --input <file> --json`.
-2. **Design:** Define logo archetype, style, detail level, hex palette, and FLUX text-safety plan (`references/design-principles.md`). Prefer pure symbols/monograms over AI-rendered long brand text (`R05`).
+2. **Design:** Read `references/design-principles.md` and turn one specific brand trait into a visual idea. Define the primary silhouette and the shape, proportion, or use of negative space that makes it distinctive. For an open brief, start with one ink and add a secondary color only when it clarifies the form or expresses a brand requirement. Honor requested expressive styles and palettes. When exploring directions, change the underlying visual idea rather than only its colors. Prefer pure symbols/monograms over AI-rendered long brand text (`R05`).
 3. **Plan:** Select workflow family above and run `--dry-run --json` when AI inference is planned (also inspect read-only quota via `logocrafter quota --task-id <id> --json` when tracking active rounds).
 4. **Authorize:** Collect explicit user confirmation for AI Neuron budget and any target project modifications (`assets/design-brief-template.md`).
 5. **Execute:** Run resolved `logocrafter` CLI commands with `--json` and handle exit codes cleanly (`references/cli-workflows.md`).
 6. **Evaluate (Mandatory Vision + Metadata Rule):**
    - Inspect technical metadata with `inspect --json`.
-   - **If you have native image vision:** Open and examine the actual PNG files directly for silhouette clarity, prompt fidelity, contrast, typos/garbled lettering, stray artifacts, background flatness, and small-size survivability.
+   - **If you have native image vision:** Open the actual PNGs. Check that one idea leads, the outline and negative space hold up in one ink, and the mark reads at its smallest intended size (typically 24–32 px for an icon). Check contrast, lettering, prompt fidelity, stray artifacts, and backdrop uniformity when the raster will need background removal or tracing. Identify the strongest concept and any visible reason to reject or refine the others. Keep rejected concepts in staging. Revise the brief around a different visual metaphor when a clean mark still feels generic for the brand. If every concept misses the brief or fails at the intended size, report the concrete problems and revise the brief before seeking approval for another round.
    - **If you lack native vision or cannot open image files:** State truthfully that visual inspection could not be performed, NEVER claim the design looks good based on JSON metadata alone, and ask the user to inspect and select concepts before editing, vectorizing, or finalizing.
 7. **Refine:** Run `logocrafter edit --auto-resize-ref --dry-run` -> confirm within approved task budget & user-approved reference image -> execute matching live `edit` (preserving strong traits), or tune local `remove-bg` (`--tolerance`, `--feather-rings`) / `vectorize` (`--engine`, `--max-colors`). Note `remove-bg`, `resize`, `palette`, `vectorize`, `favicon`, and `brand-kit` take raster inputs (`png`/`jpeg`/`webp`) ONLY; multi-concept `generate` emits zero-padded `concept-01.png`..`concept-03.png` (read `data.outputs[].path`).
 8. **Export:** Run deterministic local commands (`remove-bg`, `resize`, `palette`, `vectorize`, `favicon`, `brand-kit`). Never promise deterministic wordmark rendering inside `logo.svg` or `logo-transparent.png`; Brand Kit renders `--name`/`--tagline` (`Noto Sans`) only on `social/` assets and `brand-guide.pdf`.
