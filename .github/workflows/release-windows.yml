@@ -1,0 +1,80 @@
+name: Windows Release Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-release:
+    runs-on: windows-latest
+    shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js (>= 22.12.0)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck and build CLI
+        run: |
+          pnpm typecheck:cli
+          pnpm build:cli
+
+      - name: Run CLI, E2E, Skill, and secret checks
+        run: |
+          pnpm test:cli
+          pnpm test:cli:e2e
+          pnpm test:skill
+          pnpm check:secrets
+
+      - name: Audit Windows production licenses and build CLI/Skill release pair
+        run: |
+          pnpm release:licenses
+          pnpm release:build
+
+      - name: Ensure Inno Setup 6 (ISCC.exe) is installed
+        run: |
+          $candidates = @(
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          )
+          $found = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build Windows Thin Installer (.exe) and sync release metadata
+        run: |
+          node scripts/build-installer.mjs --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/build-release.mjs --sync-installer --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-release.mjs --stage-build --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run release test suite
+        run: pnpm test:release
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: logo-crafter-windows-release
+          path: .out/release/
+          if-no-files-found: error
+          retention-days: 14
