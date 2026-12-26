@@ -226,6 +226,18 @@ export function buildWindowsInstaller({
     path.join(resolvedRoot, "THIRD-PARTY-NOTICES.md"),
     "THIRD-PARTY-NOTICES.md",
   );
+  assertRegularFileNoSymlink(
+    path.join(resolvedRoot, "assets", "brand", "favicons", "favicon.ico"),
+    "installer icon (assets/brand/favicons/favicon.ico)",
+  );
+  assertRegularFileNoSymlink(
+    path.join(resolvedRoot, "assets", "brand", "installer", "wizard-panel.png"),
+    "installer wizard panel image (assets/brand/installer/wizard-panel.png)",
+  );
+  assertRegularFileNoSymlink(
+    path.join(resolvedRoot, "assets", "brand", "installer", "wizard-small.png"),
+    "installer wizard small image (assets/brand/installer/wizard-small.png)",
+  );
 
   const skillDir = path.join(resolvedRoot, "skills", "logo-crafter");
   assertDirNoSymlink(skillDir, "skills/logo-crafter");

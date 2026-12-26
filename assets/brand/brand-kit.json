@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 1,
+  "generator": {
+    "name": "logo-crafter",
+    "version": "0.3.0"
+  },
+  "brand": {
+    "name": "Logo Crafter",
+    "tagline": "AI Agent-first, Free-first Brand Kits"
+  },
+  "source": {
+    "format": "png",
+    "width": 1024,
+    "height": 1024,
+    "sha256": "f565c803d457dca6431108b049ecd815d59f6e6e9d9b4f8ecb823ce2f67d46c8",
+    "inkPolarity": "dark-on-light"
+  },
+  "appearance": {
+    "lightBackground": "#FFFFFF",
+    "darkBackground": "#0C0C0B",
+    "darkVariant": {
+      "recolorApplied": true,
+      "recoloredPixelFraction": 0.8405,
+      "chromaticColorsPreserved": true,
+      "background": "#0C0C0B"
+    }
+  },
+  "iconExtraction": {
+    "enabled": false,
+    "mode": "none"
+  },
+  "vectorization": {
+    "engine": "neplex",
+    "maxColors": 3,
+    "sourceDimensions": {
+      "width": 1024,
+      "height": 1024
+    },
+    "tracedDimensions": {
+      "width": 1024,
+      "height": 1024
+    }
+  },
+  "typography": {
+    "family": "Noto Sans",
+    "weights": [
+      400,
+      700
+    ],
+    "license": "OFL-1.1"
+  },
+  "artifacts": [
+    {
+      "role": "document.readme",
+      "path": "README.md",
+      "mediaType": "text/markdown",
+      "byteSize": 1418,
+      "sha256": "8c602ba882d404c55264dfcd07075f38cf3093bb7b53d931d748e95ea7a91622"
+    },
+    {
+      "role": "document.styleGuidePdf",
+      "path": "brand-guide.pdf",
+      "mediaType": "application/pdf",
+      "byteSize": 769825,
+      "sha256": "96564711d74383745d48bc8b66943f16c1545a9bb72a76fdcaa1f328795f1f53"
+    },
+    {
+      "role": "favicon.android_chrome_192x192_png",
+      "path": "favicons/android-chrome-192x192.png",
+      "mediaType": "image/png",
+      "width": 192,
+      "height": 192,
+      "byteSize": 7454,
+      "sha256": "bae45b7539b3c78f179ea87121893aa458559bbff828eb253fa16138e708c91a"
+    },
+    {
+      "role": "favicon.android_chrome_512x512_png",
+      "path": "favicons/android-chrome-512x512.png",
+      "mediaType": "image/png",
+      "width": 512,
+      "height": 512,
+      "byteSize": 33828,
+      "sha256": "d7631c7325d44ff064ae2463381a14141ec11beb7c920afac5638de419490782"
+    },
+    {
+      "role": "favicon.apple_touch_icon_png",
+      "path": "favicons/apple-touch-icon.png",
+      "mediaType": "image/png",
+      "width": 180,
+      "height": 180,
+      "byteSize": 5199,
+      "sha256": "2b7b89f1a24c426b55cd7d62265edf5bb100e9d3a1a65c2d329bf1dc50e1e63b"
+    },
+    {
+      "role": "favicon.favicon_16x16_png",
+      "path": "favicons/favicon-16x16.png",
+      "mediaType": "image/png",
+      "width": 16,
+      "height": 16,
+      "byteSize": 333,
+      "sha256": "32726a429601a2b2da848ccf4783a5e73850369e0c30621441c5804304ef86a2"
+    },
+    {
+      "role": "favicon.favicon_32x32_png",
+      "path": "favicons/favicon-32x32.png",
+      "mediaType": "image/png",
+      "width": 32,
+      "height": 32,
+      "byteSize": 704,
+      "sha256": "1050cfcbc3edc759d5d7858493aedf06c508ad783edf2ffe128d5e4e81d8152a"
+    },
+    {
+      "role": "favicon.favicon_48x48_png",
+      "path": "favicons/favicon-48x48.png",
+      "mediaType": "image/png",
+      "width": 48,
+      "height": 48,
+      "byteSize": 1184,
+      "sha256": "a7591e3b59cf357ceb9555b1c626d5d51c42666a3e58b4d4196d3a3f091aca23"
+    },
+    {
+      "role": "favicon.favicon_ico",
+      "path": "favicons/favicon.ico",
+      "mediaType": "image/x-icon",
+      "byteSize": 2275,
+      "sha256": "237c12ad63977c890da20eb151741947aef41c39ac7baa8798a8c105d3d5b341"
+    },
+    {
+      "role": "favicon.site_webmanifest",
+      "path": "favicons/site.webmanifest",
+      "mediaType": "application/manifest+json",
+      "byteSize": 373,
+      "sha256": "d7ffd434f7d882a95e8a7803bea610e718cfcfe61d361e98a85a1a5ef90b3e28"
+    },
+    {
+      "role": "logo.icon1024",
+      "path": "logos/icon-1024.png",
+      "mediaType": "image/png",
+      "width": 1024,
+      "height": 1024,
+      "byteSize": 113118,
+      "sha256": "2603b343d847718c05ebbda1d5b759808f3c0610193d6fc025777922bfe726de"
+    },
+    {
+      "role": "logo.dark",
+      "path": "logos/logo-dark.png",
+      "mediaType": "image/png",
+      "width": 1024,
+      "height": 1024,
+      "byteSize": 52029,
+      "sha256": "d947ab3fe918450701dd2717fab87b02215b7dc9b67af5197920e7e10ee951ad"
+    },
+    {
+      "role": "logo.light",
+      "path": "logos/logo-light.png",
+      "mediaType": "image/png",
+      "width": 1024,
+      "height": 1024,
+      "byteSize": 104977,
+      "sha256": "518f6844f7c7cf0aac0fcd5ec387cff6871f8545e663f5863a3b8004fd4fa0fa"
+    },
+    {
+      "role": "logo.transparent",
+      "path": "logos/logo-transparent.png",
+      "mediaType": "image/png",
+      "width": 1024,
+      "height": 1024,
+      "byteSize": 200665,
+      "sha256": "f565c803d457dca6431108b049ecd815d59f6e6e9d9b4f8ecb823ce2f67d46c8"
+    },
+    {
+      "role": "logo.svg",
+      "path": "logos/logo.svg",
+      "mediaType": "image/svg+xml",
+      "width": 1024,
+      "height": 1024,
+      "byteSize": 10234,
+      "sha256": "d3a8da9553ef6f40bda1426038097ee8105111232cf971f30e7623019cbfdde2"
+    },
+    {
+      "role": "social.avatar",
+      "path": "social/avatar-400x400.png",
+      "mediaType": "image/png",
+      "width": 400,
+      "height": 400,
+      "byteSize": 20623,
+      "sha256": "859973c78edb07a903fcd9b2527dc751cc04c3250555f8bb8e56a59bbd1e1f08"
+    },
+    {
+      "role": "social.banner",
+      "path": "social/banner-1500x500.png",
+      "mediaType": "image/png",
+      "width": 1500,
+      "height": 500,
+      "byteSize": 33961,
+      "sha256": "d8608596994248df9497ae736c0ce973072faaaa8542b08578c190dde6ebc0f5"
+    },
+    {
+      "role": "social.og",
+      "path": "social/og-1200x630.png",
+      "mediaType": "image/png",
+      "width": 1200,
+      "height": 630,
+      "byteSize": 36953,
+      "sha256": "c0b715bfa161c9e2420c25500a19721cf103eada849afe7935ff8f19654f342e"
+    },
+    {
+      "role": "tokens.css",
+      "path": "tokens/brand-colors.css",
+      "mediaType": "text/css",
+      "byteSize": 165,
+      "sha256": "d97fe238317ab2a633e13f4dd431aff59bf1ed605cd3d0ea3fabbf6439a06198"
+    },
+    {
+      "role": "tokens.json",
+      "path": "tokens/brand-colors.json",
+      "mediaType": "application/json",
+      "byteSize": 597,
+      "sha256": "e96715d3727d89cdfeb401af94fac8d886f005f55af49f9fecc3cf7ba0b36c62"
+    }
+  ],
+  "warnings": [
+    "Input image already has substantial transparency (>50%); background removal skipped."
+  ]
+}

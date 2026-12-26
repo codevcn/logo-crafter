@@ -2,9 +2,9 @@
 name: logo-crafter
 description: "Design, generate, refine, evaluate, and integrate logos, SVG assets, favicons, and complete brand kits using the Logo Crafter CLI. Use when creating or updating visual identities, application icons, website branding, or reusable brand assets."
 license: MIT
-compatibility: "Requires Node.js >=22.12.0 on Windows 11 x64 and a compatible Logo Crafter CLI (v0.3.0). Local processing works offline; AI inference requires user authorization and configured Cloudflare Workers AI access."
+compatibility: "Requires Node.js >=22.12.0 on Windows 11 x64 and a compatible Logo Crafter CLI (v0.4.0). Local processing works offline; AI inference requires user authorization and configured Cloudflare Workers AI access."
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Logo Crafter Skill

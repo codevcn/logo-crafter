@@ -1,4 +1,4 @@
-# Quota & Free-First Policy (`v0.3.0` Production & `TASK-001` Baseline)
+# Quota & Free-First Policy (`v0.4.0` Production & `TASK-001` Baseline)
 
 ## 1. Cloudflare Workers AI Pricing & Free Tier
 
@@ -15,8 +15,8 @@
 
 ## 2. Production Four-Tier Authoritative Ledger & Hard Atomic Rules
 
-1. **One Authoritative Transactional Ledger (`A13`, `A03`, `A04`, `TASK-002`, `v0.3.0`):**
-   - Consolidates all 4 tiers inside **one single authoritative OS-user-immutable JSON ledger file** resolved from `os.userInfo().homedir` (`<UserHome>\AppData\Local\LogoCrafter\ledger.json` on Windows 11 `x64`, `os: ["win32"]` target in `v0.3.0`), ignoring invocation env vars (`LOCALAPPDATA`, `XDG_STATE_HOME`, `HOME`, `USERPROFILE`, `LOGOCRAFTER_STATE_DIR`), guarded by `ledger.json.lock` and creation sentinel `ledger.json.init`.
+1. **One Authoritative Transactional Ledger (`A13`, `A03`, `A04`, `TASK-002`, `v0.4.0`):**
+   - Consolidates all 4 tiers inside **one single authoritative OS-user-immutable JSON ledger file** resolved from `os.userInfo().homedir` (`<UserHome>\AppData\Local\LogoCrafter\ledger.json` on Windows 11 `x64`, `os: ["win32"]` target in `v0.4.0`), ignoring invocation env vars (`LOCALAPPDATA`, `XDG_STATE_HOME`, `HOME`, `USERPROFILE`, `LOGOCRAFTER_STATE_DIR`), guarded by `ledger.json.lock` and creation sentinel `ledger.json.init`.
    - **Four-Tier Caps:**
      - **Tier 1 (Request):** Validates dimensions (`256..1920`), reference count (`0..4`, `<= 512×512`), `seed + count - 1 <= MAX_SEED`, and `<= 438.28 Neurons` (`43,828 centiNeurons`). `--count 3` consumes **3 separate inference reservations**, not 1.
      - **Tier 2 (Round):** Default `maxRequestsPerRound = 3` and `maxNeuronsPerRound = 1,314.84` (`131,484 centiNeurons`), counting success, failed, and unresolved reservations.

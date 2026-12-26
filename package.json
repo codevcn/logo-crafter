@@ -1,6 +1,6 @@
 {
   "name": "logo-crafter-monorepo",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "AI Agent-first, Free-first logo creation CLI and Agent Skill powered by Cloudflare Workers AI.",

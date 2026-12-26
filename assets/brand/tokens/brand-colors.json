@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "colorSpace": "srgb",
+  "colors": [
+    {
+      "name": "color-01",
+      "hex": "#32373B",
+      "rgb": [
+        50,
+        55,
+        59
+      ],
+      "coverage": 0.8344
+    },
+    {
+      "name": "color-02",
+      "hex": "#1BB6A9",
+      "rgb": [
+        27,
+        182,
+        169
+      ],
+      "coverage": 0.1332
+    },
+    {
+      "name": "color-03",
+      "hex": "#1E2225",
+      "rgb": [
+        30,
+        34,
+        37
+      ],
+      "coverage": 0.0074
+    }
+  ],
+  "surfaces": {
+    "lightBackground": "#FFFFFF",
+    "darkBackground": "#0C0C0B"
+  }
+}

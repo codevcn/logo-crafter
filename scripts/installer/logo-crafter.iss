@@ -1,4 +1,4 @@
-; Logo Crafter v0.3.0 Windows Thin Installer (Inno Setup 6)
+; Logo Crafter v0.4.0 Windows Thin Installer (Inno Setup 6)
 ; Installs:
 ;   1. Pristine 10-file Agent Skill -> {app}\skill\logo-crafter\
 ;   2. LICENSE & THIRD-PARTY-NOTICES.md -> {app}\
@@ -7,7 +7,7 @@
 ;   5. Checked-by-default global AI Agent Skill copies (Codex CLI, Antigravity, Claude Code)
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.4.0"
 #endif
 #ifndef RepoRoot
   #define RepoRoot "..\.."
@@ -59,7 +59,12 @@ ChangesEnvironment=yes
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile={#RepoRoot}\assets\brand\favicons\favicon.ico
 UninstallDisplayName=Logo Crafter ({#AppVersion})
+UninstallDisplayIcon={app}\favicon.ico
+WizardImageFile={#RepoRoot}\assets\brand\installer\wizard-panel.png
+WizardSmallImageFile={#RepoRoot}\assets\brand\installer\wizard-small.png
+WizardImageBackColor=#FFFFFF
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}
 VersionInfoVersion={#AppVersion}.0
@@ -100,6 +105,7 @@ Source: "{#SkillSourceDir}\scripts\check-tool.mjs"; DestName: "check-tool.mjs"; 
 
 Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#RepoRoot}\assets\brand\favicons\favicon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 ; Permanent 10-file Skill installation under {app}\skill\logo-crafter
 #emit EmitSkillBundle("{app}\skill\logo-crafter", "")
@@ -117,9 +123,9 @@ Root: HKCU; Subkey: "Software\LogoCrafter\Installer"; ValueType: string; ValueNa
 Root: HKCU; Subkey: "Software\LogoCrafter\Installer"; ValueType: string; ValueName: "SkillPathClaude"; ValueData: "{code:GetUserProfileDir}\.claude\skills\logo-crafter"; Tasks: skill_claude; Flags: uninsdeletekey
 
 [Icons]
-Name: "{group}\Logo Crafter - Setup Cloudflare Credentials"; Filename: "{cmd}"; Parameters: "/k """"{app}\cli\logocrafter.cmd"" setup"""; WorkingDir: "{app}"; Comment: "Configure optional Cloudflare Workers AI credentials and daily Neuron quota"
-Name: "{group}\Logo Crafter - Verify Installation"; Filename: "{cmd}"; Parameters: "/k ""node ""{app}\skill\logo-crafter\scripts\check-tool.mjs"" --mode local --json"""; WorkingDir: "{app}"; Comment: "Verify Logo Crafter CLI and Skill readiness"
-Name: "{group}\Uninstall Logo Crafter"; Filename: "{uninstallexe}"; WorkingDir: "{app}"
+Name: "{group}\Logo Crafter - Setup Cloudflare Credentials"; Filename: "{cmd}"; Parameters: "/k """"{app}\cli\logocrafter.cmd"" setup"""; WorkingDir: "{app}"; IconFilename: "{app}\favicon.ico"; Comment: "Configure optional Cloudflare Workers AI credentials and daily Neuron quota"
+Name: "{group}\Logo Crafter - Verify Installation"; Filename: "{cmd}"; Parameters: "/k ""node ""{app}\skill\logo-crafter\scripts\check-tool.mjs"" --mode local --json"""; WorkingDir: "{app}"; IconFilename: "{app}\favicon.ico"; Comment: "Verify Logo Crafter CLI and Skill readiness"
+Name: "{group}\Uninstall Logo Crafter"; Filename: "{uninstallexe}"; WorkingDir: "{app}"; IconFilename: "{app}\favicon.ico"
 
 [Run]
 Filename: "{cmd}"; Parameters: "/k ""node ""{app}\skill\logo-crafter\scripts\check-tool.mjs"" --mode local --json"""; WorkingDir: "{app}"; Description: "Verify setup in terminal (node check-tool.mjs --mode local --json)"; Flags: postinstall nowait skipifsilent unchecked

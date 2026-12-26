@@ -41,19 +41,22 @@ const help = `Publish a stable Logo Crafter GitHub Release from the default bran
 Usage:
   node scripts/publish-github-release.mjs
   node scripts/publish-github-release.mjs --plan --message "fix(skill): refine logo prompts"
-  node scripts/publish-github-release.mjs --yes --bump minor --message "feat(cli): add an export option"
+  node scripts/publish-github-release.mjs --yes --stage README.md --message "docs: update usage"
   node scripts/publish-github-release.mjs --resume v1.2.3
 
 Options:
-  --plan              Preview version, staged paths and destination without writing.
+  --plan              Preview version, release files and destination without writing.
   --message <text>    Conventional Commit message. Omit to type it interactively.
   --bump <level>      auto (default), patch, minor or major.
+  --stage <file>      Stage this changed file as part of the release. Repeat as needed.
   --resume <tag>      Continue the release recorded on the current commit.
   --yes               Run without interactive confirmation. Requires --message for a new release.
   --help              Show this help.
 
-Stage the intended changes first. Actual builds require Windows x64, Node.js,
-pnpm, Git, authenticated gh with write access and Inno Setup 6 (or ISCC_PATH).
+Interactive releases list changes to stage after you confirm the tag. With --yes,
+specify unstaged files using --stage. Already-staged changes are included.
+Builds require Windows x64, Node.js, pnpm, Git, authenticated gh with write access
+and Inno Setup 6 (or ISCC_PATH).
 `;
 
 function run(command, args, { live = false, env = process.env } = {}) {
@@ -76,6 +79,18 @@ const git = (...args) => run("git", args, {
   env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
 }).trimEnd();
 const node = (args, live = true) => run(process.execPath, args, { live });
+
+function step(label, operation) {
+  console.log(`[release] ${label} ...`);
+  const start = performance.now();
+  try {
+    const result = operation();
+    console.log(`[release] ${label} done (${((performance.now() - start) / 1000).toFixed(1)}s).`);
+    return result;
+  } catch (error) {
+    throw new Error(`${label} failed: ${error.message}`, { cause: error });
+  }
+}
 
 function pnpm(args, extraEnv = {}) {
   // Windows pnpm is commonly a .cmd shim. These arguments are fixed below.
@@ -227,7 +242,45 @@ function requireAncestor(base, tip, description) {
   catch { throw new Error(`${description}. Fetch and reconcile the default branch before retrying.`); }
 }
 
-function takePlan(options, message) {
+function workingChanges() {
+  const status = git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all");
+  const entries = status.split("\0").filter(Boolean).map((entry) => ({ code: entry.slice(0, 2), file: entry.slice(3) }));
+  return {
+    status,
+    entries,
+    dirty: entries.filter(({ code }) => code[1] !== " "),
+    staged: entries.filter(({ code }) => code[0] !== " " && code !== "??"),
+  };
+}
+
+function planStaging(changes, paths, autoStage) {
+  for (const { code, file } of changes.entries) {
+    if (code.includes("U") || code === "AA" || code === "DD") throw new Error(`Resolve the Git conflict in ${file} before releasing.`);
+  }
+  const changedFiles = new Set(changes.entries.map(({ file }) => file));
+  const selected = new Set(paths.map((input) => {
+    const file = path.relative(root, path.resolve(root, input)).split(path.sep).join("/");
+    if (!changedFiles.has(file)) throw new Error(`--stage expects a changed, non-ignored file in this repository: ${JSON.stringify(input)}.`);
+    return file;
+  }));
+  const toStage = changes.dirty.filter(({ file }) => paths.length ? selected.has(file) : autoStage);
+  const stagedPaths = new Set(toStage.map(({ file }) => file));
+  const remaining = changes.dirty.filter(({ file }) => !stagedPaths.has(file));
+  // Status alone would miss another edit to a file already shown in the plan.
+  const snapshot = toStage.map(({ file }) => {
+    const stat = fs.lstatSync(path.join(root, file), { bigint: true, throwIfNoEntry: false });
+    return stat ? `${stat.ino}/${stat.mode}/${stat.size}/${stat.mtimeNs}/${stat.ctimeNs}` : "deleted";
+  });
+  return { toStage, remaining, snapshot };
+}
+
+function showPaths(label, entries) {
+  if (!entries.length) return;
+  console.log(`${label}:`);
+  for (const { code, file } of entries) console.log(`  ${code} ${JSON.stringify(file)}`);
+}
+
+function takePlan(options, message, autoStage) {
   const target = remoteInfo();
   const { head: remoteHead, tags } = remoteRefs(target.branch);
   const head = git("rev-parse", "HEAD");
@@ -239,14 +292,13 @@ function takePlan(options, message) {
     requireAncestor(remoteHead, head, "The local default branch is behind or diverges from origin");
   }
 
-  const status = git("status", "--porcelain=v1", "--untracked-files=all");
-  const dirty = status.split("\n").filter((line) => line[1] && line[1] !== " ");
-  const staged = git("diff", "--cached", "--name-status");
+  const changes = workingChanges();
+  const staging = planStaging(changes, options.stage ?? [], autoStage && !options.resume);
   const stagedContents = git("diff", "--cached", "--raw", "--no-abbrev");
   const pending = git("log", "-1", "--format=%B").match(/^Release-Version: (v[0-9.]+)$/m)?.[1];
 
   if (options.resume) {
-    if (dirty.length || staged) throw new Error("Resume from a clean working tree at the original release commit.");
+    if (changes.entries.length) throw new Error("Resume from a clean working tree at the original release commit.");
     if (pending !== options.resume || `v${current}` !== options.resume) {
       throw new Error(`HEAD does not record the release ${options.resume}. Check the original release commit.`);
     }
@@ -278,7 +330,8 @@ function takePlan(options, message) {
   }
 
   return {
-    ...target, head, remoteHead, version, tag, previousTag, existing, dirty, staged, stagedContents, status,
+    ...target, head, remoteHead, version, tag, previousTag, existing, ...staging,
+    staged: changes.staged, stagedContents, status: changes.status,
     files: options.resume ? [] : versionChanges(current, version),
   };
 }
@@ -318,21 +371,28 @@ function prepareAssets(version, directory) {
   if (resume && !/^bundle-[a-zA-Z0-9]+$/.test(receipt.bundle)) throw new Error("Invalid saved release bundle path.");
   const bundle = resume ? path.join(directory, receipt.bundle) : fs.mkdtempSync(path.join(directory, "bundle-"));
   const names = publicAssetNames(version);
-  if (!resume) {
-    pnpm(["install", "--frozen-lockfile"]);
-    node(["scripts/build-release.mjs", "--out-dir", bundle, "--json"]);
-    node(["scripts/build-installer.mjs", "--out-dir", bundle, "--json"]);
-    node(["scripts/build-release.mjs", "--sync-installer", "--out-dir", bundle, "--json"]);
+  if (resume) {
+    console.log(`[release] Reusing the saved bundle for v${version}.`);
+  } else {
+    step("Install locked dependencies", () => pnpm(["install", "--frozen-lockfile"]));
+    step("Build the CLI tarball and Skill ZIP", () => node(["scripts/build-release.mjs", "--out-dir", bundle, "--json"]));
+    step("Build the Windows installer", () => node(["scripts/build-installer.mjs", "--out-dir", bundle, "--json"]));
+    step("Sync the release manifest", () => node(["scripts/build-release.mjs", "--sync-installer", "--out-dir", bundle, "--json"]));
     const canonical = {
       LOGOCRAFTER_TEST_CANONICAL_CLI_TGZ: path.join(bundle, names[1]),
       LOGOCRAFTER_TEST_CANONICAL_SKILL_ZIP: path.join(bundle, names[2]),
     };
-    for (const task of ["typecheck:cli", "test:cli", "test:cli:e2e", "test:skill"]) pnpm([task], canonical);
+    for (const task of ["typecheck:cli", "test:cli", "test:cli:e2e", "test:skill"]) {
+      step(`Run ${task}`, () => pnpm([task], canonical));
+    }
     // Clean npm consumer trees can take longer to remove on Windows.
-    pnpm(["test:release", "--hookTimeout", "60000"], canonical);
+    step("Run test:release", () => pnpm(["test:release", "--hookTimeout", "60000"], canonical));
   }
-  const verified = verifyReleaseArtifactsSync({ repoRoot: root, releaseDir: bundle, mode: "stage-build" });
-  if (verified.version !== version || !verified.windowsInstaller) throw new Error("The verified bundle must include the matching Windows installer.");
+  const verified = step("Verify the local release bundle", () => {
+    const result = verifyReleaseArtifactsSync({ repoRoot: root, releaseDir: bundle, mode: "stage-build" });
+    if (result.version !== version || !result.windowsInstaller) throw new Error("The verified bundle must include the matching Windows installer.");
+    return result;
+  });
 
   const digests = [verified.windowsInstaller.sha256, verified.cliSha256, verified.skillSha256];
   const sums = names.map((name, i) => `${digests[i]}  ${name}`).join("\n") + "\n";
@@ -366,12 +426,14 @@ export function missingReleaseAssets(remoteAssets, expected) {
 function publish(plan, commit, expected) {
   const { repo, tag, previousTag } = plan;
   const ghRelease = (action, args) => run("gh", ["release", action, tag, "--repo", `github.com/${repo}`, ...args]);
-  let release = listRelease(repo, tag);
+  let release = step(`Check GitHub release ${tag}`, () => listRelease(repo, tag));
   if (!release) {
     const notes = `${releaseMarker(commit)}\n\nWindows x64 distribution. Verify the installer, CLI tarball and Skill ZIP with the attached SHA256SUMS.txt.`;
-    ghRelease("create", ["--verify-tag", "--draft", "--title", `Logo Crafter ${tag}`, "--generate-notes", "--notes", notes,
-      ...(previousTag ? ["--notes-start-tag", previousTag] : [])]);
-    release = listRelease(repo, tag);
+    release = step(`Create temporary GitHub draft for ${tag}`, () => {
+      ghRelease("create", ["--verify-tag", "--draft", "--title", `Logo Crafter ${tag}`, "--generate-notes", "--notes", notes,
+        ...(previousTag ? ["--notes-start-tag", previousTag] : [])]);
+      return listRelease(repo, tag);
+    });
   }
   if (!release?.body?.includes(releaseMarker(commit)) || release.prerelease || (plan.existing && release.id !== plan.existing.id)) {
     throw new Error(`GitHub release ${tag} is not owned by this release operation.`);
@@ -381,21 +443,31 @@ function publish(plan, commit, expected) {
     const pages = JSON.parse(run("gh", ["api", "--hostname", "github.com", "--paginate", "--slurp", `repos/${repo}/releases/${release.id}/assets?per_page=100`]));
     return missingReleaseAssets(pages.flat(), expected);
   };
-  const upload = missing();
+  const upload = step("Check existing GitHub assets", missing);
+  console.log(`[release] ${expected.size - upload.length}/${expected.size} assets already verified on GitHub.`);
   if (release.draft && upload.length) {
-    for (const [name, { file, digest }] of expected) {
-      if (`sha256:${hash(file)}` !== digest) throw new Error(`The verified local asset ${name} has changed.`);
-    }
-    ghRelease("upload", upload);
+    step("Confirm local upload checksums", () => {
+      for (const [name, { file, digest }] of expected) {
+        if (`sha256:${hash(file)}` !== digest) throw new Error(`The verified local asset ${name} has changed.`);
+      }
+    });
+    upload.forEach((file, i) => {
+      step(`Upload ${i + 1}/${upload.length} ${path.basename(file)}`, () => ghRelease("upload", [file]));
+    });
   }
-  if (missing().length) throw new Error("GitHub is missing verified release assets.");
-  verifyRemoteTag(plan.branch, tag, commit);
+  step(`Verify SHA-256 for all ${expected.size} GitHub assets`, () => {
+    if (missing().length) throw new Error("GitHub is missing verified release assets.");
+  });
+  step(`Recheck ${tag} before publication`, () => verifyRemoteTag(plan.branch, tag, commit));
 
-  if (release.draft) ghRelease("edit", ["--verify-tag", "--draft=false"]);
-  const published = listRelease(repo, tag);
-  if (!published || published.id !== release.id || published.draft !== false || published.prerelease !== false) {
-    throw new Error(`Could not confirm publication of ${tag}.`);
-  }
+  if (release.draft) step(`Publish ${tag} on GitHub`, () => ghRelease("edit", ["--verify-tag", "--draft=false"]));
+  const published = step(`Confirm ${tag} is published`, () => {
+    const result = listRelease(repo, tag);
+    if (!result || result.id !== release.id || result.draft !== false || result.prerelease !== false) {
+      throw new Error(`Could not confirm publication of ${tag}.`);
+    }
+    return result;
+  });
   console.log(`Published ${published.html_url} (${commit}).`);
 }
 
@@ -403,13 +475,15 @@ async function main() {
   const { values: options } = parseArgs({ options: {
     plan: { type: "boolean" }, yes: { type: "boolean" }, help: { type: "boolean" },
     message: { type: "string" }, bump: { type: "string", default: "auto" }, resume: { type: "string" },
+    stage: { type: "string", multiple: true },
   } });
   if (options.help) { console.log(help); return; }
   if (!["auto", ...bumps].includes(options.bump)) throw new Error("Use --bump auto, patch, minor or major.");
-  if (options.resume && (!options.resume.startsWith("v") || !stableVersion.test(options.resume.slice(1)) || options.message || options.bump !== "auto")) {
-    throw new Error("Use --resume vMAJOR.MINOR.PATCH without --message or --bump.");
+  if (options.resume && (!options.resume.startsWith("v") || !stableVersion.test(options.resume.slice(1)) || options.message || options.bump !== "auto" || options.stage)) {
+    throw new Error("Use --resume vMAJOR.MINOR.PATCH without --message, --bump or --stage.");
   }
   const interactive = process.stdin.isTTY && process.stdout.isTTY;
+  const autoStage = Boolean(interactive && !options.yes);
   const input = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
   let message = options.message?.trim() ?? "";
   let plan;
@@ -420,56 +494,74 @@ async function main() {
         throw new Error('Supply a Conventional Commit such as --message "fix(skill): refine logo prompts".');
       }
     }
-    plan = takePlan(options, message);
+    plan = step("Check Git and GitHub release state", () => takePlan(options, message, autoStage));
     console.log(`${options.resume ? "Resume" : "Release"} ${plan.tag} on github.com/${plan.repo} (${plan.branch}).`);
     console.log(`Previous tag: ${plan.previousTag ?? "none"}. Current HEAD: ${plan.head}.`);
     if (message) console.log(`Commit message:\n${message}`);
-    if (plan.staged) console.log(`Staged paths:\n${plan.staged}`);
+    showPaths("Already staged and included in the commit", plan.staged);
+    showPaths("Files to stage from the working tree after confirmation", plan.toStage);
     if (plan.files.length) console.log(`Version updates:\n${plan.files.map(({ file }) => file).join("\n")}`);
-    if (plan.dirty.length) console.log(`Stage the intended changes or move them out of the release checkout:\n${plan.dirty.join("\n")}`);
+    showPaths("Unselected changes that block the release", plan.remaining);
     if (options.plan) return;
-    if (plan.dirty.length) throw new Error("The release must build from the exact committed workspace. Unstaged and untracked changes must be resolved first.");
+    if (plan.remaining.length) {
+      throw new Error("Include the intended files with --stage and move other changes out of the release checkout.");
+    }
     if (!options.yes) {
       if (!input) throw new Error("An authorized non-interactive release requires --yes.");
-      if ((await input.question(`Type ${plan.tag} to commit, build and publish: `)).trim() !== plan.tag) {
+      const action = options.resume ? "resume publishing" : "stage the listed changes, commit, build and publish";
+      if ((await input.question(`Type ${plan.tag} to ${action}: `)).trim() !== plan.tag) {
         console.log("Release cancelled.");
         return;
       }
     }
   } finally { input?.close(); }
 
-  if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Building this release requires Windows x64.");
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 22 || (major === 22 && minor < 12)) throw new Error("Building this release requires Node.js 22.12 or later.");
-  resolveInnoSetupCompiler();
+  step("Check Windows build prerequisites", () => {
+    if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Building this release requires Windows x64.");
+    const [major, minor] = process.versions.node.split(".").map(Number);
+    if (major < 22 || (major === 22 && minor < 12)) throw new Error("Building this release requires Node.js 22.12 or later.");
+    resolveInnoSetupCompiler();
+  });
   const state = safeDirectory(releaseStore.split("/"));
   const lock = path.join(state, "publish.lock");
   const handle = fs.openSync(lock, "wx");
   let commit;
   try {
     fs.writeFileSync(handle, `pid=${process.pid}\n`);
-    const confirmed = takePlan(options, message);
-    if (confirmed.repo !== plan.repo || confirmed.branch !== plan.branch || confirmed.head !== plan.head ||
-      confirmed.remoteHead !== plan.remoteHead || confirmed.tag !== plan.tag || confirmed.status !== plan.status ||
-      confirmed.stagedContents !== plan.stagedContents || confirmed.dirty.length) {
-      throw new Error("The release plan changed. Run it again to review the new tree.");
-    }
+    const confirmed = step("Recheck the approved release plan", () => {
+      const current = takePlan(options, message, autoStage);
+      if (current.repo !== plan.repo || current.branch !== plan.branch || current.head !== plan.head ||
+        current.remoteHead !== plan.remoteHead || current.tag !== plan.tag || current.status !== plan.status ||
+        current.stagedContents !== plan.stagedContents || current.remaining.length ||
+        JSON.stringify(current.snapshot) !== JSON.stringify(plan.snapshot)) {
+        throw new Error("The release plan changed. Run it again to review the new tree.");
+      }
+      return current;
+    });
 
-    node(["scripts/check-secrets.mjs"]);
+    step("Scan the release workspace for secrets", () => node(["scripts/check-secrets.mjs"]));
     if (!options.resume) {
-      for (const { file, updated } of confirmed.files) writeAtomic(path.join(root, file), updated);
-      workspaceVersion();
-      if (plan.files.length) git("add", "--", ...plan.files.map(({ file }) => file));
-      git("diff", "--cached", "--check");
+      step("Sync versions and stage the listed release files", () => {
+        for (const { file, updated } of confirmed.files) writeAtomic(path.join(root, file), updated);
+        workspaceVersion();
+        const files = [...new Set([...confirmed.toStage, ...confirmed.files].map(({ file }) => file))];
+        if (files.length) git("--literal-pathspecs", "add", "-A", "--", ...files);
+        const allowed = new Set([...files, ...confirmed.staged.map(({ file }) => file)]);
+        const changes = workingChanges();
+        if (changes.dirty.length || changes.staged.some(({ file }) => !allowed.has(file))) {
+          throw new Error("Git changes after staging do not match the approved release files.");
+        }
+        git("diff", "--cached", "--check");
+      });
       const messagePath = path.join(state, `commit-${randomUUID()}.txt`);
       fs.writeFileSync(messagePath, `${message}\n\nRelease-Version: ${plan.tag}\n`, { flag: "wx" });
-      try { run("git", ["commit", "--allow-empty", "-F", messagePath], { live: true }); }
+      try { step("Commit release changes", () => run("git", ["commit", "--allow-empty", "-F", messagePath], { live: true })); }
       finally { fs.unlinkSync(messagePath); }
     }
     commit = git("rev-parse", "HEAD");
     const assertReleaseTree = () => {
       if (git("rev-parse", "HEAD") !== commit || git("branch", "--show-current") !== plan.branch ||
-        git("status", "--porcelain=v1", "--untracked-files=all") || workspaceVersion() !== plan.version ||
+        workingChanges().status || workspaceVersion() !== plan.version ||
         !git("log", "-1", "--format=%B").split(/\r?\n/).includes(`Release-Version: ${plan.tag}`)) {
         throw new Error("The current branch, commit or release inputs changed.");
       }
@@ -478,20 +570,27 @@ async function main() {
     const directory = safeDirectory([...releaseStore.split("/"), plan.tag, commit]);
     const assets = prepareAssets(plan.version, directory);
     assertReleaseTree();
-    if (remoteInfo().repo !== plan.repo) throw new Error("origin changed during the build.");
-    const refs = remoteRefs(plan.branch);
-    const newer = latestTag(refs.tags, plan.tag);
-    if (newer && compareVersions(newer.slice(1), plan.version) >= 0) throw new Error(`origin gained a newer release tag ${newer}.`);
+    const refs = step("Check origin after the local build", () => {
+      if (remoteInfo().repo !== plan.repo) throw new Error("origin changed during the build.");
+      const current = remoteRefs(plan.branch);
+      const newer = latestTag(current.tags, plan.tag);
+      if (newer && compareVersions(newer.slice(1), plan.version) >= 0) throw new Error(`origin gained a newer release tag ${newer}.`);
+      return current;
+    });
     if (!refs.tags.has(plan.tag)) {
       requireAncestor(refs.head, commit, "origin advanced during the build");
-      if (!git("tag", "--list", plan.tag)) run("git", ["tag", "-a", plan.tag, commit, "-m", `Logo Crafter ${plan.tag}`], { live: true });
+      if (!git("tag", "--list", plan.tag)) {
+        step(`Create annotated tag ${plan.tag}`, () => run("git", ["tag", "-a", plan.tag, commit, "-m", `Logo Crafter ${plan.tag}`], { live: true }));
+      }
       const ref = `refs/tags/${plan.tag}`;
       if (git("cat-file", "-t", ref) !== "tag" || git("rev-parse", `${ref}^{commit}`) !== commit) {
         throw new Error("The local release tag must be annotated and point to the verified commit.");
       }
-      run("git", ["push", "--atomic", "--no-follow-tags", "origin", `${commit}:refs/heads/${plan.branch}`, `${ref}:${ref}`], { live: true });
+      step(`Push ${plan.branch} and ${plan.tag} to origin`, () => {
+        run("git", ["push", "--atomic", "--no-follow-tags", "origin", `${commit}:refs/heads/${plan.branch}`, `${ref}:${ref}`], { live: true });
+      });
     }
-    verifyRemoteTag(plan.branch, plan.tag, commit);
+    step(`Verify remote tag ${plan.tag}`, () => verifyRemoteTag(plan.branch, plan.tag, commit));
     publish(plan, commit, assets);
   } catch (error) {
     if (commit) console.error(`Release commit ${commit}. After resolving the error, run node scripts/publish-github-release.mjs --resume ${plan.tag}.`);

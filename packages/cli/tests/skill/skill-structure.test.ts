@@ -138,7 +138,7 @@ describe("TASK-005 Skill Structure, Links, Assets & Workflow Safety", () => {
     expect(fields.license).toBe("MIT");
     expect(typeof fields.compatibility).toBe("string");
     expect((fields.compatibility as string).length).toBeLessThanOrEqual(500);
-    expect((fields.metadata as Record<string, string>)?.version).toBe("0.3.0");
+    expect((fields.metadata as Record<string, string>)?.version).toBe("0.4.0");
     expect(fields["allowed-tools"]).toBeUndefined();
     expect(fields["disable-model-invocation"]).toBeUndefined();
   });
